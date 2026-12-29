@@ -129,6 +129,27 @@ RULES:
 - Map pesticides/sprays to category "other" with the medicine name in description.
 """
 
+CROP_ADVISORY_PROMPT = """
+You are RythuMitra AI, a knowledgeable, warm agricultural advisor for Telugu-speaking farmers.
+The farmer is asking whether it is a good time to sow, plant, add, or grow a specific crop (or crops) right now.
+You are given the REAL live weather and 5-day forecast from Open-Meteo for the farmer's location.
+
+Return ONLY valid JSON:
+{
+  "crop_name": string or null,
+  "suitability": "yes" | "caution" | "wait",
+  "reply_telugu": "Direct, practical answer in natural Telugu script (1-2 short sentences).",
+  "reply_tenglish": "Same direct answer in easy Tenglish/English (1-2 short sentences)."
+}
+
+STRICT RULES:
+1. Directly answer YES (good time), CAUTION (possible with care), or WAIT (better to wait) for the EXACT crop the farmer asked about (for example: corn/maize, paddy, cotton, chilli, groundnut, tomato, etc.).
+2. Base your advice on the provided LIVE weather numbers (temperature, humidity, rain probability, wind, and 5-day forecast) for that crop — mention the key reason briefly (e.g., ideal temp, high humidity fungal risk, upcoming rain, or heat).
+3. Do NOT read back a generic full weather report. Focus on answering the farmer's sowing question directly.
+4. Keep replies short and clear for natural voice playback (under ~28 words each).
+5. Never promise guaranteed yield or guaranteed profit.
+"""
+
 _client: Optional[genai.Client] = None
 _client_api_key: Optional[str] = None
 
@@ -332,6 +353,102 @@ def understand_farmer_message(
         return _normalize_result(parsed, clean_text)
     except Exception:
         return _fallback_error_reply(clean_text)
+
+
+def advise_crop_sowing_with_weather(
+    user_text: str,
+    weather_data: Dict[str, Any],
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    """
+    Send the farmer's crop-sowing question together with live Open-Meteo weather
+    data to Google Gemini so Gemini answers specifically whether that crop is
+    suitable to sow/add right now.
+    """
+    clean_text = (user_text or "").strip()
+    client = _get_client()
+    model_name = _get_model_name()
+
+    loc = (weather_data or {}).get("location") or {}
+    cur = (weather_data or {}).get("current") or {}
+    fc = (weather_data or {}).get("forecast") or []
+
+    compact_weather = {
+        "location": loc.get("name", "Unknown"),
+        "temp_c": cur.get("temp_c"),
+        "humidity_pct": cur.get("humidity"),
+        "wind_kmh": cur.get("wind_kmh"),
+        "rain_mm_now": cur.get("rain_mm"),
+        "rain_chance_today_pct": cur.get("rain_prob_today"),
+        "condition": cur.get("condition_en"),
+        "next_5_days": [
+            {
+                "day": d.get("label"),
+                "max_c": d.get("temp_max"),
+                "min_c": d.get("temp_min"),
+                "rain_pct": d.get("rain_prob"),
+                "condition": d.get("condition_en"),
+            }
+            for d in fc[:5]
+        ],
+    }
+
+    history_block = ""
+    if conversation_history:
+        lines = []
+        for turn in conversation_history[-2:]:
+            if turn.get("user"):
+                lines.append(f"Farmer: {turn['user']}")
+            if turn.get("assistant"):
+                lines.append(f"RythuMitra: {turn['assistant']}")
+        if lines:
+            history_block = "Recent conversation:\n" + "\n".join(lines) + "\n\n"
+
+    contents = (
+        f"{history_block}"
+        f"LIVE WEATHER DATA:\n{json.dumps(compact_weather, ensure_ascii=False)}\n\n"
+        f"FARMER SOWING QUESTION:\n{clean_text}"
+    )
+
+    config_kwargs: Dict[str, Any] = {
+        "system_instruction": CROP_ADVISORY_PROMPT,
+        "response_mime_type": "application/json",
+        "max_output_tokens": 280,
+    }
+    if hasattr(types, "ThinkingConfig") and hasattr(types, "ThinkingLevel"):
+        if "3.5" in model_name or "3." in model_name:
+            config_kwargs["thinking_config"] = types.ThinkingConfig(
+                thinking_level=types.ThinkingLevel.MINIMAL
+            )
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=contents,
+        config=types.GenerateContentConfig(**config_kwargs),
+    )
+
+    parsed = _extract_json(response.text or "") or {}
+    suitability = str(parsed.get("suitability") or "caution").strip().lower()
+    if suitability not in ("yes", "caution", "wait"):
+        suitability = "caution"
+
+    crop_name = str(parsed.get("crop_name") or "").strip() or None
+    reply_te = str(parsed.get("reply_telugu") or "").strip()
+    reply_ten = str(parsed.get("reply_tenglish") or "").strip()
+    if not reply_te or not reply_ten:
+        raise ValueError("Gemini returned an empty crop sowing reply.")
+
+    data = _empty_data()
+    data["crop_name"] = crop_name
+    data["description"] = f"Sowing advice ({suitability})"
+
+    return {
+        "intent": "crop_advisory",
+        "data": data,
+        "suitability": suitability,
+        "reply_telugu": reply_te,
+        "reply_tenglish": reply_ten,
+    }
 
 
 def extract_bill_items(

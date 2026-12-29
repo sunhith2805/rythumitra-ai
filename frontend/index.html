@@ -168,6 +168,62 @@
       </div>
     </section>
 
+    <!-- Live Weather & Crop Growing Suitability Card -->
+    <section id="weatherCard" class="weather-card" aria-label="Live Weather and Crop Growing Verdict">
+      <div class="weather-top">
+        <div class="weather-live">
+          <div id="weatherIconBox" class="weather-icon-box" aria-hidden="true"></div>
+          <div class="weather-temp-wrap">
+            <div class="weather-temp-row">
+              <strong id="weatherTemp" class="weather-temp tabular">--°C</strong>
+              <span id="weatherCondEn" class="weather-cond">Loading live weather...</span>
+            </div>
+            <p id="weatherCondTe" class="weather-cond-te telugu"></p>
+            <div class="weather-metrics tabular">
+              <span id="weatherHumidity">Humidity: --%</span>
+              <span id="weatherWind">Wind: -- km/h</span>
+              <span id="weatherRain">Rain: --%</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="weather-loc-controls no-print">
+          <div class="weather-loc-row">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+            <strong id="weatherLocName">Hyderabad, Telangana</strong>
+          </div>
+          <form id="weatherSearchForm" class="weather-search-row">
+            <input id="weatherCityInput" type="text" placeholder="Town/district (e.g. Guntur, Warangal)" autocomplete="off" />
+            <button type="submit" class="mini-btn">Check</button>
+            <button id="weatherGeoBtn" class="mini-btn" type="button" title="Use my current location">📍 GPS</button>
+          </form>
+        </div>
+      </div>
+
+      <div id="weatherVerdictBox" class="verdict-box best">
+        <div class="verdict-head">
+          <div>
+            <span id="weatherVerdictBadge" class="verdict-badge">Checking suitability...</span>
+            <p id="weatherVerdictEn" class="verdict-en">Analyzing temperature, rain, wind &amp; humidity for today's farm work.</p>
+            <p id="weatherVerdictTe" class="verdict-te telugu"></p>
+          </div>
+          <div class="verdict-score-wrap">
+            <div class="score-label">Growing Score</div>
+            <div class="score-num tabular"><strong id="weatherScore">--</strong><span>/100</span></div>
+            <div class="score-track"><div id="weatherScoreFill" class="score-fill" style="width:0%"></div></div>
+            <button id="weatherSpeakBtn" class="mini-btn no-print" type="button">🔊 Hear Verdict</button>
+          </div>
+        </div>
+
+        <div id="weatherActivities" class="activity-grid"></div>
+        <div id="weatherAlerts" class="weather-alerts hidden"></div>
+        <div class="weather-bottom">
+          <div id="weatherCropTags" class="crop-tags"></div>
+          <div id="weatherForecast" class="forecast-strip"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- Smart Deterministic Insights Strip -->
     <section id="insightsSection" class="insights-strip" aria-label="Smart Farm Insights"></section>
 

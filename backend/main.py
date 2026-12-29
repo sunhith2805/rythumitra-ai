@@ -26,13 +26,14 @@ try:
         TransactionRead,
         TransactionUpdate,
     )
-    from backend.services.ai_service import analyze_farmer_message
+    from backend.services.ai_service import analyze_farmer_message, answer_sowing_question
     from backend.services.analytics_service import (
         compute_dashboard_summary,
         export_transactions_csv,
         format_summary_for_ai,
     )
     from backend.services.voice_service import synthesize_speech, transcribe_audio
+    from backend.services.weather_service import fetch_weather_advisory
     from backend.tools import (
         add_crop_loss,
         add_crop_sale,
@@ -53,13 +54,14 @@ except ImportError:
         TransactionRead,
         TransactionUpdate,
     )
-    from services.ai_service import analyze_farmer_message
+    from services.ai_service import analyze_farmer_message, answer_sowing_question
     from services.analytics_service import (
         compute_dashboard_summary,
         export_transactions_csv,
         format_summary_for_ai,
     )
     from services.voice_service import synthesize_speech, transcribe_audio
+    from services.weather_service import fetch_weather_advisory
     from tools import (
         add_crop_loss,
         add_crop_sale,
@@ -321,6 +323,64 @@ def get_insights(session: Session = Depends(get_session)):
     return {"insights": items}
 
 
+@app.get("/api/weather")
+async def get_weather(
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
+    city: Optional[str] = None,
+):
+    """Live weather & crop-growing suitability advisory (Open-Meteo, no API key needed)."""
+    try:
+        return await asyncio.to_thread(fetch_weather_advisory, lat, lon, city)
+    except ValueError as err:
+        raise HTTPException(status_code=404, detail=str(err))
+    except Exception as err:
+        raise HTTPException(status_code=502, detail=f"Weather service unavailable: {err}")
+
+
+_SOWING_KEYWORDS = (
+    "sow", "sowing", "plant", "planting", "grow", "growing", "cultivate",
+    "cultivation", "adding", "add crop", "add corn", "add paddy", "add maize",
+    "add cotton", "add chilli", "seed now", "seeds now", "good time to",
+    "ok to", "ok for", "okay to", "okay for", "can i grow", "can i sow",
+    "can i plant", "can i add", "should i grow", "should i sow", "should i plant",
+    "veyocha", "veyavacha", "veyyala", "veyadam", "naatavacha", "natavacha",
+    "naatala", "vesukovacha", "sagu", "panta vey",
+    "విత్తొచ్చా", "విత్తవచ్చా", "విత్తడం", "విత్తాలి", "నాటొచ్చా", "నాటవచ్చా",
+    "వేయొచ్చా", "వేయవచ్చా", "వేసుకోవచ్చా", "సాగు", "పండించొచ్చా", "పండించవచ్చా",
+)
+
+_CROP_NAMES = (
+    "crop", "crops", "corn", "maize", "paddy", "rice", "cotton", "chilli",
+    "mirchi", "turmeric", "tomato", "groundnut", "peanut", "sunflower",
+    "sugarcane", "soybean", "onion", "pulse", "dal", "red gram", "black gram",
+    "green gram", "wheat", "millet", "jowar", "ragi", "banana", "vegetable",
+    "vegetables", "vari", "patti", "mokka", "mokkjonna", "pasupu",
+    "పంట", "పంటలు", "మొక్కజొన్న", "వరి", "పత్తి", "మిర్చి", "పసుపు",
+    "టమాటా", "వేరుశెనగ", "చెరకు", "కూరగాయలు", "పెసలు", "మినుములు", "కందులు",
+)
+
+
+def _is_sowing_question(text: str, intent: str, amount) -> bool:
+    """Trigger live-weather -> Gemini crop advice ONLY for sowing/planting/growing questions."""
+    if intent in ("log_expense", "log_sale", "log_loss") and amount is not None and float(amount) > 0:
+        return False
+    lower = (text or "").lower()
+    raw = text or ""
+    has_sowing_verb = any(k in lower or k in raw for k in _SOWING_KEYWORDS)
+    has_crop_name = any(c in lower or c in raw for c in _CROP_NAMES)
+    if has_sowing_verb and has_crop_name:
+        return True
+    # Direct questions like "can I sow today?" or "పంట వేయొచ్చా?" even without naming a crop
+    explicit_sow = (
+        "can i sow", "can i plant", "good for sowing", "good for growing",
+        "ok to sow", "ok to plant", "sow today", "plant today",
+        "panta veyocha", "veyocha", "veyavacha", "naatavacha",
+        "విత్తొచ్చా", "విత్తవచ్చా", "నాటవచ్చా", "వేయొచ్చా", "వేయవచ్చా",
+    )
+    return any(p in lower or p in raw for p in explicit_sow)
+
+
 # --- Member 2 PDF Endpoints (3-Table Strict Financial Rules) ---
 
 @app.post("/api/chat")
@@ -548,6 +608,32 @@ async def assistant_chat(payload: AssistantRequest, session: Session = Depends(g
     reply_telugu = str(ai_result.get("reply_telugu") or reply_text)
     reply_tenglish = str(ai_result.get("reply_tenglish") or reply_text)
 
+    # ONLY when the farmer asks about sowing/planting/adding/growing a crop:
+    # fetch live weather and send BOTH the question + weather straight to Gemini.
+    if _is_sowing_question(payload.text, intent, amount):
+        try:
+            weather = await asyncio.to_thread(
+                fetch_weather_advisory,
+                payload.weather_lat,
+                payload.weather_lon,
+                payload.weather_city,
+            )
+            advisory = await answer_sowing_question(
+                text=payload.text,
+                language=payload.language,
+                weather_data=weather,
+                conversation_history=history,
+            )
+            if advisory:
+                ai_result = advisory
+                intent = advisory["intent"]
+                amount = None
+                reply_text = advisory["reply_text"]
+                reply_telugu = advisory["reply_telugu"]
+                reply_tenglish = advisory["reply_tenglish"]
+        except Exception as err:
+            print(f"[Crop Advisory] Gemini+Weather fallback error: {err}")
+
     if intent in intent_to_type and amount is not None and float(amount) > 0:
         tx_data = {
             "tx_type": intent_to_type[intent],
@@ -636,6 +722,9 @@ async def voice_upload(
     speed: float = Form(1.0),
     speak_telugu: bool = Form(True),
     include_audio: bool = Form(True),
+    weather_city: Optional[str] = Form(None),
+    weather_lat: Optional[float] = Form(None),
+    weather_lon: Optional[float] = Form(None),
     session: Session = Depends(get_session),
 ):
     audio_bytes = await audio.read()
@@ -657,6 +746,9 @@ async def voice_upload(
         speed=speed,
         speak_telugu=speak_telugu,
         include_audio=include_audio,
+        weather_city=weather_city or None,
+        weather_lat=weather_lat,
+        weather_lon=weather_lon,
     )
     response = await assistant_chat(req, session=session)
     return {

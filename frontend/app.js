@@ -20,6 +20,7 @@ let isRecording = false;
 let currentBillItems = [];
 let currentBillPreviewUrl = null;
 let searchDebounceTimer = null;
+let latestWeather = null;
 
 // Persisted Voice Settings
 const prefs = {
@@ -77,24 +78,33 @@ const cancelEditBtn = document.getElementById("cancelEditBtn");
 
 const toastStack = document.getElementById("toastStack");
 
+// Weather Elements
+const weatherSearchForm = document.getElementById("weatherSearchForm");
+const weatherCityInput = document.getElementById("weatherCityInput");
+const weatherGeoBtn = document.getElementById("weatherGeoBtn");
+const weatherSpeakBtn = document.getElementById("weatherSpeakBtn");
+
 // --- Quick Chips per Language ---
 const CHIP_SETS = {
   telugu: [
     { label: "+ యూరియా ₹3,000", text: "ఈరోజు ఎరువులకు 3000 రూపాయలు ఖర్చు పెట్టాను" },
     { label: "+ వరి అమ్మకం 10 క్విం.", text: "10 quintals vari ammanu, quintal ki 2200 rupees" },
     { label: "+ మిర్చి నష్టం ₹3,000", text: "వర్షం వల్ల మిర్చి పంటకు 3000 రూపాయలు నష్టం" },
+    { label: "? మొక్కజొన్న వేయొచ్చా?", text: "ఈరోజు మొక్కజొన్న పంట వేయడానికి వాతావరణం అనుకూలంగా ఉందా?" },
     { label: "? మొత్తం అంచనా", text: "నా మొత్తం ఖర్చు, అమ్మకాలు, అంచనా ఆదాయం ఎంత?" },
   ],
   tenglish: [
     { label: "+ Urea ₹3,000", text: "Paddy urea ki 3000 pettanu" },
     { label: "+ Paddy Sale 10q", text: "10 quintals vari ammanu, quintal ki 2200 rupees" },
     { label: "+ Chilli Loss ₹3,000", text: "Varsham valla Chilli ki 3000 nashtam" },
+    { label: "? Corn veyocha?", text: "Is it ok for adding corn crops today?" },
     { label: "? Est. Profit", text: "Na total kharchu, ammakalu, mariyu net income entha?" },
   ],
   english: [
     { label: "+ Fertilizer ₹3,000", text: "Spent 3000 on paddy fertilizers today" },
     { label: "+ Paddy Sale 10q", text: "Sold 10 quintals paddy at 2200 per quintal" },
     { label: "+ Crop Loss ₹3,000", text: "Rain damaged chilli crop, loss 3000 rupees" },
+    { label: "? Sow Corn today?", text: "Is it ok for adding corn crops today?" },
     { label: "? Total Summary", text: "What are my total expenses, sales, and estimated net income?" },
   ],
 };
@@ -436,6 +446,9 @@ async function sendToAssistant(text, { sourceLabel = "Typed", confirmed = false,
   setOrbState("thinking");
 
   try {
+    const savedCity = localStorage.getItem("rm_weather_city") || null;
+    const savedLat = localStorage.getItem("rm_weather_lat");
+    const savedLon = localStorage.getItem("rm_weather_lon");
     const res = await fetch(`${API_BASE}/api/assistant`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -447,6 +460,9 @@ async function sendToAssistant(text, { sourceLabel = "Typed", confirmed = false,
         speak_telugu: prefs.speakTelugu,
         confirmed,
         include_audio: false,
+        weather_city: savedCity,
+        weather_lat: savedLat ? parseFloat(savedLat) : null,
+        weather_lon: savedLon ? parseFloat(savedLon) : null,
       }),
     });
     if (!res.ok) {
@@ -530,6 +546,14 @@ async function uploadVoiceBlob(blob) {
   formData.append("speed", String(prefs.speed));
   formData.append("speak_telugu", String(prefs.speakTelugu));
   formData.append("include_audio", "false");
+  const savedCity = localStorage.getItem("rm_weather_city");
+  const savedLat = localStorage.getItem("rm_weather_lat");
+  const savedLon = localStorage.getItem("rm_weather_lon");
+  if (savedCity) formData.append("weather_city", savedCity);
+  else if (savedLat && savedLon) {
+    formData.append("weather_lat", savedLat);
+    formData.append("weather_lon", savedLon);
+  }
 
   try {
     const res = await fetch(`${API_BASE}/api/voice`, {
@@ -1319,7 +1343,173 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// --- Live Weather & Crop Growing Suitability ---
+const WEATHER_SVGS = {
+  sun: `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" fill="#fde047"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+  partly: `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M17.66 6.34l1.41-1.41" stroke="#f59e0b"/><path d="M16 12a4 4 0 0 0-7.5-1.9" stroke="#f59e0b"/><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z" fill="#e0f2fe"/></svg>`,
+  cloud: `<svg width="34" height="34" viewBox="0 0 24 24" fill="#e2e8f0" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>`,
+  fog: `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 15H9a5 5 0 1 1 4.9-6h1.6a3.5 3.5 0 0 1 2 6Z" fill="#f1f5f9"/><path d="M4 18h16M6 21h12"/></svg>`,
+  rain: `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#0369a1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 15H9a5 5 0 1 1 4.9-6h1.6a3.5 3.5 0 0 1 2 6Z" fill="#bae6fd"/><path d="M8 18v3m4-2v3m4-4v3"/></svg>`,
+  storm: `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#b91c1c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 15H9a5 5 0 1 1 4.9-6h1.6a3.5 3.5 0 0 1 2 6Z" fill="#fee2e2" stroke="#475569"/><path d="m13 13-2 4h3l-2 4" stroke="#d97706"/></svg>`,
+};
+
+function statusLabel(status) {
+  if (status === "best") return "Good";
+  if (status === "caution") return "Caution";
+  return "Wait";
+}
+
+function renderWeather(data) {
+  latestWeather = data;
+  const cur = data.current || {};
+  const suit = data.suitability || {};
+  const loc = data.location || {};
+
+  document.getElementById("weatherIconBox").innerHTML = WEATHER_SVGS[cur.icon] || WEATHER_SVGS.partly;
+  document.getElementById("weatherTemp").textContent = `${Math.round(cur.temp_c || 0)}°C`;
+  document.getElementById("weatherCondEn").textContent = cur.condition_en || "Live Weather";
+  document.getElementById("weatherCondTe").textContent = cur.condition_te || "";
+  document.getElementById("weatherHumidity").textContent = `Humidity: ${cur.humidity ?? 0}%`;
+  document.getElementById("weatherWind").textContent = `Wind: ${cur.wind_kmh ?? 0} km/h`;
+  document.getElementById("weatherRain").textContent = `Rain: ${cur.rain_prob_today ?? 0}%`;
+  document.getElementById("weatherLocName").textContent = loc.name || "Hyderabad, Telangana";
+
+  const box = document.getElementById("weatherVerdictBox");
+  box.className = `verdict-box ${escapeHtml(suit.verdict || "best")}`;
+  document.getElementById("weatherVerdictBadge").textContent =
+    suit.badge_en ? `${suit.badge_en} • ${suit.badge_te || ""}` : "Weather Checked";
+  document.getElementById("weatherVerdictEn").textContent = suit.summary_en || "";
+  document.getElementById("weatherVerdictTe").textContent = suit.summary_te || "";
+  document.getElementById("weatherScore").textContent = String(suit.score ?? "--");
+  document.getElementById("weatherScoreFill").style.width = `${Math.min(100, Math.max(0, suit.score || 0))}%`;
+
+  const actEl = document.getElementById("weatherActivities");
+  actEl.innerHTML = (suit.activities || [])
+    .map(
+      (a) => `
+      <div class="activity-pill ${escapeHtml(a.status)}">
+        <div class="activity-pill-head">
+          <span>${escapeHtml(a.label_en)} <span class="telugu-inline">(${escapeHtml(a.label_te)})</span></span>
+          <span class="act-dot">${statusLabel(a.status)}</span>
+        </div>
+        <span class="activity-note">${escapeHtml(prefs.language === "telugu" ? a.note_te : a.note_en)}</span>
+      </div>`
+    )
+    .join("");
+
+  const alertsEl = document.getElementById("weatherAlerts");
+  const alerts = suit.alerts || [];
+  if (!alerts.length) {
+    alertsEl.classList.add("hidden");
+    alertsEl.innerHTML = "";
+  } else {
+    alertsEl.classList.remove("hidden");
+    alertsEl.innerHTML = alerts
+      .map(
+        (al) => `
+        <div class="weather-alert ${escapeHtml(al.level)}">
+          ${escapeHtml(prefs.language === "telugu" ? al.te : al.en)}
+        </div>`
+      )
+      .join("");
+  }
+
+  document.getElementById("weatherCropTags").innerHTML = (suit.crop_tips || [])
+    .map(
+      (c) => `<span class="crop-tag ${escapeHtml(c.status)}">${escapeHtml(prefs.language === "telugu" ? c.crop_te : c.crop)}: ${statusLabel(c.status)}</span>`
+    )
+    .join("");
+
+  document.getElementById("weatherForecast").innerHTML = (data.forecast || [])
+    .map(
+      (d) => `
+      <div class="fc-day ${escapeHtml(d.verdict)}">
+        <strong>${escapeHtml(d.label)}</strong>
+        <div class="fc-temps tabular">${d.temp_max}° / ${d.temp_min}°</div>
+        <div class="fc-rain tabular">${d.rain_prob}% rain</div>
+      </div>`
+    )
+    .join("");
+}
+
+async function loadWeather({ city = null, lat = null, lon = null, save = false } = {}) {
+  try {
+    const params = new URLSearchParams();
+    if (city) {
+      params.set("city", city);
+    } else if (lat !== null && lon !== null) {
+      params.set("lat", String(lat));
+      params.set("lon", String(lon));
+    } else {
+      const savedCity = localStorage.getItem("rm_weather_city");
+      const savedLat = localStorage.getItem("rm_weather_lat");
+      const savedLon = localStorage.getItem("rm_weather_lon");
+      if (savedCity) params.set("city", savedCity);
+      else if (savedLat && savedLon) {
+        params.set("lat", savedLat);
+        params.set("lon", savedLon);
+      }
+    }
+
+    const qs = params.toString();
+    const res = await fetch(`${API_BASE}/api/weather${qs ? "?" + qs : ""}`);
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || "Weather unavailable");
+    }
+    const data = await res.json();
+    renderWeather(data);
+
+    if (save && city) {
+      localStorage.setItem("rm_weather_city", city);
+      localStorage.removeItem("rm_weather_lat");
+      localStorage.removeItem("rm_weather_lon");
+    } else if (save && lat !== null && lon !== null) {
+      localStorage.removeItem("rm_weather_city");
+      localStorage.setItem("rm_weather_lat", String(lat));
+      localStorage.setItem("rm_weather_lon", String(lon));
+    }
+  } catch (err) {
+    document.getElementById("weatherCondEn").textContent = "Weather offline";
+    document.getElementById("weatherVerdictEn").textContent = err.message || "Could not load live weather.";
+  }
+}
+
+weatherSearchForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const city = weatherCityInput.value.trim();
+  if (!city) return;
+  document.getElementById("weatherCondEn").textContent = "Loading...";
+  await loadWeather({ city, save: true });
+});
+
+weatherGeoBtn.addEventListener("click", () => {
+  if (!navigator.geolocation) {
+    showToast("GPS not available in this browser — enter your town name.", { type: "error" });
+    return;
+  }
+  document.getElementById("weatherCondEn").textContent = "Detecting location...";
+  navigator.geolocation.getCurrentPosition(
+    (pos) => loadWeather({ lat: pos.coords.latitude, lon: pos.coords.longitude, save: true }),
+    () => showToast("Location permission denied — enter your town name instead.", { type: "error" }),
+    { timeout: 8000 }
+  );
+});
+
+weatherSpeakBtn.addEventListener("click", () => {
+  if (!latestWeather) return;
+  fetchAndPlayTTS(
+    {
+      reply_telugu: latestWeather.voice_summary_telugu,
+      reply_tenglish: latestWeather.voice_summary_tenglish,
+      reply_text: latestWeather.voice_summary_tenglish,
+    },
+    { forcePlay: true }
+  );
+});
+
 // --- Boot ---
 applyPrefsToUI();
 refreshDashboard();
 loadChatHistory();
+loadWeather();

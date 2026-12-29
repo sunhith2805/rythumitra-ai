@@ -45,6 +45,9 @@ class AssistantRequest(BaseModel):
     speak_telugu: bool = True
     confirmed: bool = False
     include_audio: bool = True
+    weather_city: Optional[str] = None
+    weather_lat: Optional[float] = None
+    weather_lon: Optional[float] = None
 
 
 class TTSRequest(BaseModel):

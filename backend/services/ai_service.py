@@ -4,11 +4,20 @@ import re
 from typing import Any, Dict, List, Optional
 
 try:
-    from backend.ai_agent import format_summary_reply, understand_farmer_message
+    from backend.ai_agent import (
+        advise_crop_sowing_with_weather,
+        format_summary_reply,
+        understand_farmer_message,
+    )
 except ImportError:
     try:
-        from ai_agent import format_summary_reply, understand_farmer_message
+        from ai_agent import (
+            advise_crop_sowing_with_weather,
+            format_summary_reply,
+            understand_farmer_message,
+        )
     except ImportError:
+        advise_crop_sowing_with_weather = None
         format_summary_reply = None
         understand_farmer_message = None
 
@@ -265,3 +274,42 @@ async def analyze_farmer_message(
         return _adapt_agent_result(agent_result, text, language, summary_context)
     except Exception:
         return _fallback_parse(text, language, summary_context)
+
+
+async def answer_sowing_question(
+    text: str,
+    language: str,
+    weather_data: Dict[str, Any],
+    conversation_history: Optional[List[Dict[str, str]]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Ask Gemini whether the requested crop is good to sow using live weather data."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if api_key in _GEMINI_PLACEHOLDERS or advise_crop_sowing_with_weather is None:
+        return None
+
+    result = await asyncio.to_thread(
+        advise_crop_sowing_with_weather,
+        text,
+        weather_data,
+        conversation_history,
+    )
+    lang_norm = (language or "tenglish").strip().lower()
+    reply_te = str(result.get("reply_telugu") or "").strip()
+    reply_ten = str(result.get("reply_tenglish") or "").strip()
+    reply_text = reply_te if lang_norm in ("telugu", "te") else reply_ten
+
+    return {
+        "intent": "crop_advisory",
+        "amount": None,
+        "category": "Advisory",
+        "crop": (result.get("data") or {}).get("crop_name") or "Crop",
+        "description": (result.get("data") or {}).get("description") or "Sowing advice",
+        "reply_text": reply_text,
+        "reply_telugu": reply_te,
+        "reply_tenglish": reply_ten,
+        "extracted_data": {
+            **(result.get("data") or {}),
+            "suitability": result.get("suitability"),
+            "location": (weather_data.get("location") or {}).get("name"),
+        },
+    }
