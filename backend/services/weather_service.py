@@ -6,6 +6,9 @@ import httpx
 
 OPEN_METEO_FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 OPEN_METEO_GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
+NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
+_NOMINATIM_HEADERS = {"User-Agent": "RythuMitraAI/3.0 (hackathon-demo)"}
 
 DEFAULT_LAT = 17.3850
 DEFAULT_LON = 78.4867
@@ -74,27 +77,118 @@ def _set_cache(key: str, data: Dict[str, Any]) -> None:
         _cache[key] = (now, data)
 
 
-def _geocode_city(city: str) -> Optional[Tuple[float, float, str]]:
-    query = (city or "").strip()
-    if not query:
-        return None
-    params = {"name": query, "count": 5, "language": "en", "format": "json"}
-    with httpx.Client(timeout=10.0) as client:
-        resp = client.get(OPEN_METEO_GEOCODE_URL, params=params)
+def _format_nominatim_label(addr: Dict[str, Any], fallback: str) -> str:
+    local = (
+        addr.get("suburb")
+        or addr.get("neighbourhood")
+        or addr.get("town")
+        or addr.get("village")
+        or addr.get("city")
+        or addr.get("county")
+    )
+    district = addr.get("city") or addr.get("state_district") or addr.get("state")
+    if local and district and local.lower() != district.lower():
+        return f"{local}, {district}"
+    if local:
+        return str(local)
+    if district:
+        return str(district)
+    return fallback
+
+
+def _open_meteo_lookup(client: httpx.Client, q: str) -> Optional[Tuple[float, float, str]]:
+    try:
+        resp = client.get(
+            OPEN_METEO_GEOCODE_URL,
+            params={"name": q, "count": 5, "language": "en", "format": "json"},
+        )
         resp.raise_for_status()
         results = resp.json().get("results") or []
+    except Exception:
+        return None
     if not results:
         return None
-
-    # Prefer Indian locations when searching Telugu towns/districts
     chosen = next(
         (r for r in results if str(r.get("country_code") or "").upper() == "IN"),
         results[0],
     )
-    name = chosen.get("name") or query
+    name = chosen.get("name") or q
     admin = chosen.get("admin1") or ""
     label = f"{name}, {admin}" if admin else name
     return float(chosen["latitude"]), float(chosen["longitude"]), label
+
+
+def _nominatim_lookup(client: httpx.Client, q: str) -> Optional[Tuple[float, float, str]]:
+    try:
+        resp = client.get(
+            NOMINATIM_SEARCH_URL,
+            params={"q": q, "format": "json", "limit": 3, "countrycodes": "in", "addressdetails": 1},
+            headers=_NOMINATIM_HEADERS,
+        )
+        resp.raise_for_status()
+        results = resp.json() or []
+    except Exception:
+        return None
+    if not results:
+        return None
+    top = results[0]
+    addr = top.get("address") or {}
+    label = _format_nominatim_label(addr, top.get("name") or q)
+    return float(top["lat"]), float(top["lon"]), label
+
+
+def _reverse_geocode_label(lat: float, lon: float) -> str:
+    try:
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.get(
+                NOMINATIM_REVERSE_URL,
+                params={"lat": lat, "lon": lon, "format": "json", "addressdetails": 1},
+                headers=_NOMINATIM_HEADERS,
+            )
+            resp.raise_for_status()
+            addr = resp.json().get("address") or {}
+            return _format_nominatim_label(addr, "Your Location")
+    except Exception:
+        return "Your Location"
+
+
+def _candidate_queries(query: str) -> List[str]:
+    """Generate progressive fallback queries for colonies/multi-word Indian addresses."""
+    clean = " ".join((query or "").strip().split())
+    if not clean:
+        return []
+    candidates: List[str] = [clean]
+
+    # Comma-separated segments (e.g. "MMTC Colony, Seethammadhara, Visakhapatnam")
+    if "," in clean:
+        parts = [p.strip() for p in clean.split(",") if p.strip()]
+        for part in reversed(parts):
+            if part not in candidates and len(part) >= 3:
+                candidates.append(part)
+
+    # Trailing/leading words (e.g. "mmtc colony seethammadhara" -> "seethammadhara"; "guntur ap" -> "guntur")
+    words = [w.strip(",.") for w in clean.split() if len(w.strip(",.")) >= 3]
+    if len(words) >= 2:
+        for seg in (" ".join(words[-2:]), words[-1], words[0]):
+            if seg.lower() not in {"india", "andhra", "pradesh", "telangana", "colony", "road", "street", "nagar"}:
+                if seg not in candidates:
+                    candidates.append(seg)
+    return candidates[:6]
+
+
+def _geocode_city(city: str) -> Optional[Tuple[float, float, str]]:
+    candidates = _candidate_queries(city)
+    if not candidates:
+        return None
+    with httpx.Client(timeout=8.0) as client:
+        for q in candidates:
+            hit = _open_meteo_lookup(client, q)
+            if hit:
+                return hit
+            hit = _nominatim_lookup(client, q)
+            if hit:
+                return hit
+    return None
 
 
 def _status_from_score(score: int, mode: str = "farming") -> Tuple[str, str, str]:
@@ -365,9 +459,17 @@ def fetch_weather_advisory(
     elif lat is not None and lon is not None:
         resolved_lat = float(lat)
         resolved_lon = float(lon)
-        location_name = "Your Location"
+        coord_key = f"{eval_mode},{resolved_lat:.2f},{resolved_lon:.2f},gps"
+        cached_gps = _get_cache(coord_key)
+        if cached_gps is not None:
+            return cached_gps
+        location_name = _reverse_geocode_label(resolved_lat, resolved_lon)
 
-    cache_key = f"{eval_mode},{resolved_lat:.2f},{resolved_lon:.2f},{location_name}"
+    cache_key = (
+        f"{eval_mode},{resolved_lat:.2f},{resolved_lon:.2f},gps"
+        if (not (city and city.strip()) and lat is not None and lon is not None)
+        else f"{eval_mode},{resolved_lat:.2f},{resolved_lon:.2f},{location_name}"
+    )
     cached = _get_cache(cache_key)
     if cached is not None:
         return cached

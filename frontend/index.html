@@ -34,7 +34,7 @@
         <div>
           <div class="brand-row">
             <h1 id="brandName">RythuMitra AI</h1>
-            <span class="ai-badge">Nova-3 + Gemini</span>
+            <span class="ai-badge"><span class="live-dot" aria-hidden="true"></span>Nova-3 + Gemini</span>
           </div>
           <p id="brandSubtitle" class="subtitle telugu">మీ గొంతు • మీ పంట • మీ ఆర్థిక మిత్రుడు</p>
         </div>
@@ -79,6 +79,10 @@
           </div>
         </div>
 
+        <button id="themeToggleBtn" class="btn-ghost" type="button" title="Toggle Dark / Light Mode" aria-label="Toggle Dark Mode">
+          <span id="themeIcon">🌙</span>
+        </button>
+
         <button id="seedBtn" class="btn-ghost" type="button" title="Load sample records for demo">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3m0 12v3M3 12h3m12 0h3m-2.6-6.4-2.1 2.1M7.7 16.3l-2.1 2.1m0-12.8 2.1 2.1m8.6 8.6 2.1 2.1"/></svg>
           <span class="hide-sm">Demo</span>
@@ -110,7 +114,11 @@
         <button class="mode-tab" data-profile="builder" type="button">🏗️ Builder</button>
         <button class="mode-tab" data-profile="shopkeeper" type="button">🏪 Shop</button>
       </div>
-      <button id="addCustomModeBtn" class="mode-add-btn" type="button">+ Custom Business</button>
+      <div class="mode-right">
+        <span class="kbd-hint hide-sm" title="Focus message box">Ctrl+K</span>
+        <button id="resetModeBtn" class="mode-reset-btn" type="button" title="Clear only the current mode's records">Reset</button>
+        <button id="addCustomModeBtn" class="mode-add-btn" type="button">+ Custom Business</button>
+      </div>
     </div>
   </nav>
 
@@ -263,7 +271,7 @@
       </div>
     </section>
 
-    <!-- KPI Summary Grid (Strict Separation of Crop Losses) -->
+    <!-- KPI Summary Grid (Strict Separation of Losses/Wastage) -->
     <section class="kpi-grid">
       <div class="kpi-card sales">
         <div class="kpi-head">
@@ -306,13 +314,39 @@
       </div>
     </section>
 
+    <!-- Budget Limit Progress Tracker -->
+    <section id="budgetSection" class="card budget-card">
+      <div class="budget-top">
+        <div class="budget-info">
+          <div class="budget-title-row">
+            <h3>Spending Budget Limit</h3>
+            <span id="budgetStatusBadge" class="budget-badge none">No Limit Set</span>
+          </div>
+          <p id="budgetSummaryText" class="card-sub tabular">Set a budget cap to get live progress &amp; overspend alerts in Telugu &amp; English.</p>
+          <p id="budgetAlertTe" class="budget-alert-te telugu hidden"></p>
+        </div>
+        <form id="budgetForm" class="budget-form no-print">
+          <input id="budgetInput" type="number" min="0" step="100" placeholder="e.g. 25000" />
+          <button type="submit" class="btn-primary budget-save-btn">Set Cap</button>
+        </form>
+      </div>
+      <div class="budget-track">
+        <div id="budgetFill" class="budget-fill" style="width:0%"></div>
+      </div>
+      <div class="budget-meta tabular">
+        <span id="budgetSpentLabel">Spent: ₹0</span>
+        <span id="budgetPercentLabel">0% used</span>
+        <span id="budgetRemainLabel">Remaining: —</span>
+      </div>
+    </section>
+
     <!-- Visual Analytics Grid -->
-    <section class="analytics-grid">
+    <section class="analytics-grid analytics-3">
       <div class="card">
         <div class="card-head">
           <div>
             <h3>Expense Breakdown</h3>
-            <p class="card-sub">Share by farming category</p>
+            <p class="card-sub">Share by category</p>
           </div>
           <span id="expenseTotalBadge" class="soft-pill tabular">₹0</span>
         </div>
@@ -325,14 +359,28 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <h3>Sales vs Expenses</h3>
-            <p class="card-sub">Crop-wise financial comparison</p>
+            <h3>Income vs Expenses</h3>
+            <p class="card-sub">Per-unit financial comparison</p>
           </div>
           <span class="soft-pill">INR (₹)</span>
         </div>
         <div class="chart-box">
           <canvas id="cropChart"></canvas>
-          <p id="cropEmpty" class="chart-empty hidden">Add crop sales or expenses to compare.</p>
+          <p id="cropEmpty" class="chart-empty hidden">Add income or expenses to compare.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h3 id="profitChartTitle">Est. Net Profit Chart</h3>
+            <p class="card-sub">Green = surplus • Red = shortfall</p>
+          </div>
+          <span id="marginBadge" class="soft-pill tabular">Est.</span>
+        </div>
+        <div class="chart-box">
+          <canvas id="profitChart"></canvas>
+          <p id="profitEmpty" class="chart-empty hidden">No profit data yet.</p>
         </div>
       </div>
     </section>
@@ -360,6 +408,16 @@
               Amount (₹)
               <input id="txAmount" type="number" min="1" step="any" placeholder="1500" required />
             </label>
+          </div>
+          <div class="qty-helper">
+            <button id="toggleQtyHelperBtn" class="link-btn" type="button">⚡ Use Qty × Price calculator</button>
+            <div id="qtyHelperRow" class="qty-helper-row hidden">
+              <input id="calcQty" type="number" min="0" step="any" placeholder="Qty (e.g. 50)" />
+              <span class="qty-x">×</span>
+              <input id="calcPrice" type="number" min="0" step="any" placeholder="Rate ₹ (e.g. 360)" />
+              <input id="calcUnit" type="text" placeholder="unit" value="bags" />
+              <span id="calcPreview" class="calc-preview tabular">= ₹0</span>
+            </div>
           </div>
           <div class="form-row">
             <label>
@@ -414,8 +472,19 @@
         <div class="ledger-controls no-print">
           <div class="search-wrap">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" x2="16.65" y1="21" y2="16.65"/></svg>
-            <input id="searchInput" type="search" placeholder="Search crop, note..." />
+            <input id="searchInput" type="search" placeholder="Search item, note..." />
           </div>
+          <select id="dateFilterSelect" class="mini-select" aria-label="Date Filter">
+            <option value="">All Time</option>
+            <option value="1">Today</option>
+            <option value="7">Last 7 Days</option>
+            <option value="30">Last 30 Days</option>
+          </select>
+          <select id="sortSelect" class="mini-select" aria-label="Sort Records">
+            <option value="newest">Newest</option>
+            <option value="highest">Highest ₹</option>
+            <option value="lowest">Lowest ₹</option>
+          </select>
           <div class="filter-tabs" role="tablist">
             <button class="filter-btn active" data-filter="" type="button">All</button>
             <button class="filter-btn" data-filter="expense" type="button">Expenses</button>

@@ -2226,6 +2226,377 @@ tbody tr:hover {
   }
 }
 
+/* ---------- Pro v4 Polish: Animations, Live Dot, Budget, Qty Helper, Dark Mode ---------- */
+@keyframes cardIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.hero-card,
+.weather-card,
+.budget-card,
+.stock-card,
+.kpi-card,
+.card {
+  animation: cardIn 0.35s ease both;
+}
+
+.kpi-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.kpi-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--green-600);
+}
+
+.kpi-card.expenses::before { background: var(--amber-600); }
+.kpi-card.profit::before { background: linear-gradient(90deg, var(--green-600), var(--forest-900)); }
+.kpi-card.losses::before { background: var(--red-600); }
+
+.live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4ade80;
+  margin-right: 5px;
+  box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.7);
+  animation: livePulse 2s infinite;
+  vertical-align: middle;
+}
+
+@keyframes livePulse {
+  0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.65); }
+  70% { box-shadow: 0 0 0 6px rgba(74, 222, 128, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+}
+
+.mode-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kbd-hint {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.mode-reset-btn {
+  border: 1px solid #fecaca;
+  background: var(--red-50);
+  color: var(--red-700);
+  border-radius: 999px;
+  padding: 6px 11px;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mode-reset-btn:hover {
+  background: var(--red-100);
+}
+
+/* Budget Limit Card */
+.budget-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-left: 4px solid var(--green-600);
+}
+
+.budget-card.warning { border-left-color: var(--amber-600); }
+.budget-card.exceeded { border-left-color: var(--red-600); background: linear-gradient(135deg, #fff5f5, var(--surface)); }
+
+.budget-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.budget-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.budget-badge {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.budget-badge.ok { background: var(--green-100); color: var(--forest-800); }
+.budget-badge.warning { background: var(--amber-100); color: var(--amber-700); }
+.budget-badge.exceeded {
+  background: var(--red-100);
+  color: var(--red-700);
+  animation: orbBreathe 1.4s ease-in-out infinite;
+}
+
+.budget-alert-te {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--red-700);
+  margin-top: 3px;
+}
+
+.budget-form {
+  display: flex;
+  gap: 6px;
+}
+
+.budget-form input {
+  width: 130px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 0.84rem;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.budget-save-btn {
+  padding: 8px 14px;
+  font-size: 0.82rem;
+}
+
+.budget-track {
+  height: 11px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.budget-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--green-500), var(--green-700));
+  transition: width 0.5s ease, background 0.3s ease;
+}
+
+.budget-card.warning .budget-fill {
+  background: linear-gradient(90deg, #fbbf24, #d97706);
+}
+
+.budget-card.exceeded .budget-fill {
+  background: linear-gradient(90deg, #f87171, #b91c1c);
+}
+
+.budget-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-soft);
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 3-Column Analytics Grid */
+.analytics-3 {
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+}
+
+/* Qty x Price Helper */
+.qty-helper {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.qty-helper-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr 0.7fr auto;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--green-50);
+  border: 1px solid var(--border);
+}
+
+.qty-helper-row input {
+  padding: 7px 8px;
+  font-size: 0.82rem;
+  min-width: 0;
+}
+
+.qty-x {
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.calc-preview {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--forest-800);
+  white-space: nowrap;
+}
+
+.mini-select {
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+/* Thin subtle scrollbars */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(100, 118, 107, 0.35); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(100, 118, 107, 0.55); }
+
+/* ---------- Dark Mode Theme ---------- */
+body[data-theme="dark"] {
+  --bg: #0c1410;
+  --surface: #132019;
+  --text: #edf5ef;
+  --text-soft: #b8c9be;
+  --muted: #8ea396;
+  --border: #23382c;
+  --border-strong: #2f4b3b;
+  --green-50: #14281d;
+  --green-100: #1a3a27;
+  --green-200: #255237;
+  --amber-50: #29200e;
+  --amber-100: #3d2d12;
+  --red-50: #2c1416;
+  --red-100: #421c1f;
+  background:
+    radial-gradient(900px 420px at 8% -10%, rgba(22, 163, 74, 0.16) 0%, transparent 65%),
+    radial-gradient(800px 380px at 95% -8%, rgba(245, 158, 11, 0.12) 0%, transparent 60%),
+    #0c1410;
+  color: var(--text);
+}
+
+body[data-theme="dark"] .mode-bar {
+  background: rgba(19, 32, 25, 0.92);
+}
+
+body[data-theme="dark"] .hero-card {
+  background: linear-gradient(145deg, #132019 0%, #152b1f 60%, #1f2416 100%);
+  border-color: #2f5b3e;
+}
+
+body[data-theme="dark"] .weather-card {
+  background: linear-gradient(135deg, #102430 0%, #13241c 60%, #132019 100%);
+  border-color: #1f4d66;
+}
+
+body[data-theme="dark"] .verdict-box,
+body[data-theme="dark"] .msg-body,
+body[data-theme="dark"] .chat-input-bar,
+body[data-theme="dark"] .modal-card,
+body[data-theme="dark"] .popover,
+body[data-theme="dark"] .stock-item,
+body[data-theme="dark"] .manual-form input,
+body[data-theme="dark"] .manual-form select,
+body[data-theme="dark"] .chat-input-bar input,
+body[data-theme="dark"] .search-wrap,
+body[data-theme="dark"] .weather-search-row input,
+body[data-theme="dark"] .ai-fill-input-row input,
+body[data-theme="dark"] .bill-row input,
+body[data-theme="dark"] .bill-row select,
+body[data-theme="dark"] .fc-day,
+body[data-theme="dark"] .mode-tab:not(.active),
+body[data-theme="dark"] .btn-outline-dark,
+body[data-theme="dark"] .icon-btn,
+body[data-theme="dark"] .weather-icon-box,
+body[data-theme="dark"] .weather-metrics span,
+body[data-theme="dark"] .chip {
+  background: #182920;
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+body[data-theme="dark"] .card h3,
+body[data-theme="dark"] .hero-heading-row h2,
+body[data-theme="dark"] .msg-te,
+body[data-theme="dark"] .stock-item-name,
+body[data-theme="dark"] .insight-title,
+body[data-theme="dark"] .receipt-title,
+body[data-theme="dark"] .crop-item-left strong,
+body[data-theme="dark"] .fc-day strong,
+body[data-theme="dark"] .weather-temp,
+body[data-theme="dark"] .score-num strong,
+body[data-theme="dark"] .weather-loc-row {
+  color: #f0fdf4;
+}
+
+body[data-theme="dark"] .kpi-card.profit {
+  background: linear-gradient(145deg, #132c1d, #132019);
+  border-color: #2c6e44;
+}
+
+body[data-theme="dark"] .kpi-card.losses,
+body[data-theme="dark"] .budget-card.exceeded {
+  background: linear-gradient(145deg, #2c1416, #132019);
+}
+
+body[data-theme="dark"] .verdict-box.caution {
+  background: linear-gradient(180deg, #29200e 0%, #182920 75%);
+}
+
+body[data-theme="dark"] .verdict-box.avoid {
+  background: linear-gradient(180deg, #2c1416 0%, #182920 75%);
+}
+
+body[data-theme="dark"] tbody tr:hover {
+  background: #192b21;
+}
+
+body[data-theme="dark"] th,
+body[data-theme="dark"] td {
+  border-bottom-color: #22352a;
+}
+
+body[data-theme="dark"] .budget-track,
+body[data-theme="dark"] .stock-track,
+body[data-theme="dark"] .score-track {
+  background: #25382d;
+}
+
+body[data-theme="dark"] .search-wrap input {
+  color: var(--text);
+  background: transparent;
+}
+
+body[data-theme="dark"] .weather-metrics {
+  color: #7dd3fc;
+}
+
+body[data-theme="dark"] .ai-fill-box {
+  background: linear-gradient(135deg, #13261b, #102430);
+  border-color: #2563eb;
+}
+
 /* ---------- Printable Farm Passbook ---------- */
 @media print {
   body {

@@ -84,3 +84,11 @@ class CustomProfile(SQLModel, table=True):
     loss_label: str = Field(default="Wastage / Loss")
     categories_csv: str = Field(default="Materials,Labor,Transport,General")
     created_at: datetime = Field(default_factory=_utc_now)
+
+
+class BudgetLimit(SQLModel, table=True):
+    """Per-workspace spending budget cap for progress bars and alerts."""
+    id: Optional[int] = Field(default=None, primary_key=True)
+    profile_id: str = Field(index=True, unique=True)
+    limit_amount: float = Field(default=0.0)
+    updated_at: datetime = Field(default_factory=_utc_now)
