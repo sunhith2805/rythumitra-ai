@@ -49,56 +49,82 @@ _CATEGORY_MAP = {
 }
 
 
-def _fallback_parse(text: str, language: str, summary_context: str = "") -> Dict[str, Any]:
+def _fallback_parse(
+    text: str,
+    language: str,
+    summary_context: str = "",
+    profile: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Rule-based parser so RythuMitra AI works reliably even offline or without API keys."""
     lower = text.lower()
+    p = profile or {}
+    is_farmer = p.get("id", "farmer") == "farmer"
+    default_entity = p.get("default_entity") or "General"
+    sale_cat = p.get("sale_category") or "Crop Sale"
+    loss_cat = p.get("loss_category") or "Weather Loss"
 
-    num_match = re.search(r"(\d+(?:,\d+)*(?:\.\d+)?)", lower)
-    amount = float(num_match.group(1).replace(",", "")) if num_match else None
+    # Prefer numbers not followed by a physical quantity unit (e.g. skip "50 bags" and pick "18000")
+    stripped_units = re.sub(
+        r"\b\d+(?:,\d+)*(?:\.\d+)?\s*(?:bags?|pcs|pieces?|kg|kgs|quintals?|acres?|tins?|loads?|units?|litres?|liters?|months?|days?|బస్తాలు|బస్తా|కిలోలు|ఎకరాలు|క్వింటాళ్ళు)\b",
+        " ",
+        lower,
+    )
+    money_nums = [float(m.replace(",", "")) for m in re.findall(r"\d+(?:,\d+)*(?:\.\d+)?", stripped_units)]
+    if money_nums:
+        amount = max(money_nums)
+    else:
+        num_match = re.search(r"(\d+(?:,\d+)*(?:\.\d+)?)", lower)
+        amount = float(num_match.group(1).replace(",", "")) if num_match else None
 
-    crop_map = {
-        "paddy": "Paddy", "rice": "Paddy", "vari": "Paddy", "వరి": "Paddy",
-        "cotton": "Cotton", "patti": "Cotton", "పత్తి": "Cotton",
-        "chilli": "Chilli", "mirchi": "Chilli", "మిర్చి": "Chilli",
-        "maize": "Maize", "mokka": "Maize",
-        "turmeric": "Turmeric", "pasupu": "Turmeric",
-        "tomato": "Vegetables", "veg": "Vegetables", "kooragayalu": "Vegetables",
-    }
-    crop = "General"
-    for key, val in crop_map.items():
-        if key in lower or key in text:
-            crop = val
-            break
+    crop = default_entity if not is_farmer else "General"
+    if is_farmer:
+        crop_map = {
+            "paddy": "Paddy", "rice": "Paddy", "vari": "Paddy", "వరి": "Paddy",
+            "cotton": "Cotton", "patti": "Cotton", "పత్తి": "Cotton",
+            "chilli": "Chilli", "mirchi": "Chilli", "మిర్చి": "Chilli",
+            "maize": "Maize", "mokka": "Maize",
+            "turmeric": "Turmeric", "pasupu": "Turmeric",
+            "tomato": "Vegetables", "veg": "Vegetables", "kooragayalu": "Vegetables",
+        }
+        for key, val in crop_map.items():
+            if key in lower or key in text:
+                crop = val
+                break
 
     category = "General"
-    cat_map = {
-        "urea": "Fertilizer", "dap": "Fertilizer", "fertilizer": "Fertilizer", "eruvu": "Fertilizer", "ఎరువు": "Fertilizer",
-        "seed": "Seeds", "vitthanam": "Seeds", "vithanalu": "Seeds", "విత్తనాలు": "Seeds",
-        "pesticide": "Pesticide", "mandhu": "Pesticide", "మందు": "Pesticide",
-        "labor": "Labor", "labour": "Labor", "kooli": "Labor", "coolie": "Labor", "కూలీ": "Labor",
-        "tractor": "Machinery", "machine": "Machinery", "ట్రాక్టర్": "Machinery",
-        "water": "Irrigation", "motor": "Irrigation", "current": "Irrigation",
-        "transport": "Transport", "auto": "Transport", "lorry": "Transport",
-    }
-    for key, val in cat_map.items():
-        if key in lower or key in text:
-            category = val
-            break
+    if not is_farmer:
+        for key, val in (p.get("category_map") or {}).items():
+            if key != "other" and (key in lower or key in text):
+                category = val
+                break
+    else:
+        cat_map = {
+            "urea": "Fertilizer", "dap": "Fertilizer", "fertilizer": "Fertilizer", "eruvu": "Fertilizer", "ఎరువు": "Fertilizer",
+            "seed": "Seeds", "vitthanam": "Seeds", "vithanalu": "Seeds", "విత్తనాలు": "Seeds",
+            "pesticide": "Pesticide", "mandhu": "Pesticide", "మందు": "Pesticide",
+            "labor": "Labor", "labour": "Labor", "kooli": "Labor", "coolie": "Labor", "కూలీ": "Labor",
+            "tractor": "Machinery", "machine": "Machinery", "ట్రాక్టర్": "Machinery",
+            "water": "Irrigation", "motor": "Irrigation", "current": "Irrigation",
+            "transport": "Transport", "auto": "Transport", "lorry": "Transport",
+        }
+        for key, val in cat_map.items():
+            if key in lower or key in text:
+                category = val
+                break
 
     summary_words = ["summary", "total", "balance", "profit", "entha", "lekka", "మొత్తం", "లాభం", "ఖర్చు ఎంత"]
-    loss_words = ["loss", "nashtam", "damage", "flood", "rain", "varsham", "నష్టం", "దెబ్బతింది"]
-    sale_words = ["sold", "sale", "ammanu", "ammina", "vachindi", "income", "mandi", "అమ్మాను", "ఆదాయం"]
+    loss_words = ["loss", "nashtam", "damage", "flood", "rain", "varsham", "wastage", "spoil", "expired", "నష్టం", "వృథా", "దెబ్బతింది"]
+    sale_words = ["sold", "sale", "sales", "ammanu", "ammina", "vachindi", "income", "payment", "received", "mandi", "అమ్మాను", "ఆదాయం", "చెల్లింపు"]
     expense_words = ["spent", "expense", "bought", "paid", "pettanu", "kharchu", "konna", "ichanu", "ఖర్చు", "కొన్నాను", "ఇచ్చాను"]
 
     if any(w in lower or w in text for w in summary_words) and amount is None:
         intent = "get_summary"
     elif any(w in lower or w in text for w in loss_words) and amount:
         intent = "log_loss"
-        if category == "General":
-            category = "Weather Loss"
+        category = loss_cat
     elif any(w in lower or w in text for w in sale_words) and amount:
         intent = "log_sale"
-        category = "Crop Sale"
+        category = sale_cat
     elif (any(w in lower or w in text for w in expense_words) or category != "General") and amount:
         intent = "log_expense"
     elif amount:
@@ -107,32 +133,32 @@ def _fallback_parse(text: str, language: str, summary_context: str = "") -> Dict
         intent = "advice"
 
     if intent == "log_expense":
-        reply_te = f"{crop} పంట కోసం ₹{amount:,.0f} ({category}) ఖర్చు నమోదు చేయబడింది."
+        reply_te = f"{crop} కోసం ₹{amount:,.0f} ({category}) ఖర్చు నమోదు చేయబడింది."
         reply_ten = f"{crop} kosam ₹{amount:,.0f} ({category}) kharchu save chesanu."
         reply_en = f"Saved ₹{amount:,.0f} expense for {crop} under {category}."
     elif intent == "log_sale":
-        reply_te = f"{crop} అమ్మకం ద్వారా ₹{amount:,.0f} ఆదాయం నమోదు చేయబడింది."
-        reply_ten = f"{crop} ammakam nundi ₹{amount:,.0f} income save chesanu."
-        reply_en = f"Recorded ₹{amount:,.0f} crop sale for {crop}."
+        reply_te = f"{crop} — ₹{amount:,.0f} ({sale_cat}) ఆదాయం నమోదు చేయబడింది."
+        reply_ten = f"{crop} — ₹{amount:,.0f} ({sale_cat}) income save chesanu."
+        reply_en = f"Recorded ₹{amount:,.0f} {sale_cat.lower()} for {crop}."
     elif intent == "log_loss":
-        reply_te = f"{crop} పంటకు ₹{amount:,.0f} నష్టం విడిగా నమోదు చేయబడింది."
-        reply_ten = f"{crop} ki ₹{amount:,.0f} nashtam vidiga record chesanu."
-        reply_en = f"Recorded ₹{amount:,.0f} crop loss separately for {crop}."
+        reply_te = f"{crop} — ₹{amount:,.0f} ({loss_cat}) విడిగా నమోదు చేయబడింది."
+        reply_ten = f"{crop} — ₹{amount:,.0f} ({loss_cat}) vidiga record chesanu."
+        reply_en = f"Recorded ₹{amount:,.0f} {loss_cat.lower()} separately for {crop}."
     elif intent == "get_summary":
         parsed_sum = _parse_summary_context(summary_context)
         if parsed_sum and format_summary_reply is not None:
-            sr = format_summary_reply(parsed_sum)
+            sr = format_summary_reply(parsed_sum, profile=profile)
             reply_te = sr["reply_telugu"]
             reply_ten = sr["reply_tenglish"]
             reply_en = sr["reply_tenglish"]
         else:
-            reply_te = f"మీ వ్యవసాయ లెక్కల అంచనా సారాంశం: {summary_context}"
-            reply_ten = f"Mee farm budget estimate summary idigo: {summary_context}"
-            reply_en = f"Here is your estimated farm summary: {summary_context}"
+            reply_te = f"మీ అంచనా లెక్కల సారాంశం: {summary_context}"
+            reply_ten = f"Mee estimate summary idigo: {summary_context}"
+            reply_en = f"Here is your estimated summary: {summary_context}"
     else:
-        reply_te = "నమస్కారం! మీ ఖర్చులు, అమ్మకాలు లేదా నష్టాలను చెప్పండి. ఉదా: 'వరి ఎరువుకు 1500 ఖర్చు'."
-        reply_ten = "Namaskaram! Mee kharchulu, ammakalu leda nashtalu cheppandi. Example: 'Paddy urea ki 1500 pettanu'."
-        reply_en = "Hello! Tell me a farm expense, crop sale, or loss. Example: 'Spent 1500 on paddy fertilizer'."
+        reply_te = p.get("welcome_te") or "నమస్కారం! మీ ఖర్చులు, అమ్మకాలు లేదా నష్టాలను చెప్పండి."
+        reply_ten = p.get("welcome_ten") or "Namaskaram! Tell me an expense, income, or loss."
+        reply_en = p.get("welcome_ten") or "Hello! Tell me an expense, income, or loss."
 
     replies = {"telugu": reply_te, "tenglish": reply_ten, "english": reply_en}
     return {
@@ -163,9 +189,9 @@ def _parse_summary_context(summary_context: str) -> Optional[Dict[str, float]]:
     if not summary_context:
         return None
     patterns = {
-        "total_sales": r"Sales:\s*₹?(-?[\d,]+(?:\.\d+)?)",
+        "total_sales": r"Sales(?:/Income|\s+Revenue)?:\s*₹?(-?[\d,]+(?:\.\d+)?)",
         "total_expenses": r"Expenses:\s*₹?(-?[\d,]+(?:\.\d+)?)",
-        "total_losses": r"(?:Reported Losses \(separate\)|Losses):\s*₹?(-?[\d,]+(?:\.\d+)?)",
+        "total_losses": r"(?:Reported Losses(?:/Wastage)? \(separate\)|Losses):\s*₹(-?[\d,]+(?:\.\d+)?)",
         "net_income": r"(?:Estimated Net Result|Net Profit/Loss):\s*₹?(-?[\d,]+(?:\.\d+)?)",
     }
     extracted: Dict[str, float] = {}
@@ -275,7 +301,7 @@ async def analyze_farmer_message(
         or understand_farmer_message is None
         or format_summary_reply is None
     ):
-        return _fallback_parse(text, language, summary_context)
+        return _fallback_parse(text, language, summary_context, profile=profile)
 
     try:
         agent_result = await asyncio.to_thread(
@@ -286,7 +312,7 @@ async def analyze_farmer_message(
         )
         return _adapt_agent_result(agent_result, text, language, summary_context, profile=profile)
     except Exception:
-        return _fallback_parse(text, language, summary_context)
+        return _fallback_parse(text, language, summary_context, profile=profile)
 
 
 async def answer_sowing_question(
