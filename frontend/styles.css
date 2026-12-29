@@ -1188,6 +1188,243 @@ body {
   font-weight: 700;
 }
 
+/* ---------- Mode Switcher & Accent Themes ---------- */
+body[data-accent="amber"] {
+  --forest-950: #291c0a;
+  --forest-900: #45290d;
+  --forest-800: #6b3b12;
+  --green-700: #b45309;
+  --green-600: #d97706;
+  --green-500: #f59e0b;
+  --green-200: #fde68a;
+  --green-100: #fef3c7;
+  --green-50: #fffbeb;
+  --bg: #faf7f2;
+  --border: #eadbc5;
+  --border-strong: #d8c09c;
+}
+
+body[data-accent="teal"] {
+  --forest-950: #0a2529;
+  --forest-900: #0f3f45;
+  --forest-800: #115e59;
+  --green-700: #0f766e;
+  --green-600: #0d9488;
+  --green-500: #14b8a6;
+  --green-200: #99f6e4;
+  --green-100: #ccfbf1;
+  --green-50: #f0fdfa;
+  --bg: #f3f9f9;
+  --border: #cfe7e4;
+  --border-strong: #a7d4cf;
+}
+
+body[data-accent="indigo"] {
+  --forest-950: #14193a;
+  --forest-900: #1e2758;
+  --forest-800: #312e81;
+  --green-700: #4338ca;
+  --green-600: #4f46e5;
+  --green-500: #6366f1;
+  --green-200: #c7d2fe;
+  --green-100: #e0e7ff;
+  --green-50: #eef2ff;
+  --bg: #f5f6fc;
+  --border: #d8ddf2;
+  --border-strong: #b9c2e8;
+}
+
+.mode-bar {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 69px;
+  z-index: 35;
+}
+
+.mode-bar-inner {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 9px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mode-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mode-tab {
+  border: 1px solid var(--border-strong);
+  background: #fff;
+  color: var(--text-soft);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, transform 0.12s;
+}
+
+.mode-tab:hover {
+  background: var(--green-50);
+  transform: translateY(-1px);
+}
+
+.mode-tab.active {
+  background: var(--forest-900);
+  color: #fff;
+  border-color: var(--forest-900);
+  box-shadow: 0 4px 12px rgba(15, 63, 36, 0.18);
+}
+
+.mode-add-btn {
+  border: 1px dashed var(--green-600);
+  background: var(--green-50);
+  color: var(--forest-800);
+  border-radius: 999px;
+  padding: 6px 13px;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mode-add-btn:hover {
+  background: var(--green-100);
+}
+
+/* ---------- Stock / Material Inventory Card ---------- */
+.stock-card {
+  border-color: var(--border-strong);
+}
+
+.stock-add-form {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.8fr 0.8fr 0.7fr auto;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 12px;
+  background: var(--green-50);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.stock-add-form input {
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 0.84rem;
+  min-width: 0;
+}
+
+.stock-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.stock-item {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stock-item.low {
+  border: 1.5px solid #f87171;
+  background: var(--red-50);
+}
+
+.stock-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.stock-item-name {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--forest-950);
+}
+
+.stock-site {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.low-badge {
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--red-100);
+  color: var(--red-700);
+}
+
+.stock-numbers {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  color: var(--text-soft);
+}
+
+.stock-numbers strong {
+  color: var(--forest-900);
+  font-size: 1rem;
+}
+
+.stock-item.low .stock-numbers strong {
+  color: var(--red-700);
+}
+
+.stock-track {
+  height: 8px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.stock-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--green-600);
+  transition: width 0.35s ease;
+}
+
+.stock-item.low .stock-fill {
+  background: var(--red-600);
+}
+
+.stock-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 820px) {
+  .stock-add-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  .mode-bar {
+    top: 0;
+    position: relative;
+  }
+}
+
 /* ---------- Smart Insights Strip ---------- */
 .insights-strip {
   display: grid;

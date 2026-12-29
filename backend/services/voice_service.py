@@ -1,7 +1,7 @@
 import asyncio
 import base64
 import os
-from typing import Optional
+from typing import List, Optional
 import httpx
 
 try:
@@ -24,6 +24,7 @@ async def transcribe_audio(
     audio_bytes: bytes,
     content_type: str = "audio/webm",
     language: str = "te",
+    keyterms: Optional[List[str]] = None,
 ) -> Optional[str]:
     """
     Transcribe uploaded audio using Member 1's Deepgram Nova-3 module (priority)
@@ -45,6 +46,7 @@ async def transcribe_audio(
                 audio_bytes,
                 content_type or "audio/webm",
                 dg_lang,
+                keyterms,
             )
             if transcript:
                 return transcript

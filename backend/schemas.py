@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 
 class TransactionCreate(BaseModel):
+    profile_id: str = "farmer"
     tx_type: str = Field(..., pattern="^(expense|sale|loss)$")
     amount: float = Field(..., gt=0)
     category: str = "General"
@@ -27,6 +28,7 @@ class TransactionBatchCreate(BaseModel):
 
 class TransactionRead(BaseModel):
     id: int
+    profile_id: str = "farmer"
     tx_type: str
     amount: float
     category: str
@@ -37,9 +39,47 @@ class TransactionRead(BaseModel):
     created_at: datetime
 
 
+class StockItemCreate(BaseModel):
+    profile_id: str = "builder"
+    site_or_group: str = "General"
+    item_name: str = Field(..., min_length=1)
+    unit: str = "bags"
+    quantity_in: float = Field(default=0.0, ge=0)
+    quantity_used: float = Field(default=0.0, ge=0)
+    low_threshold: float = Field(default=10.0, ge=0)
+
+
+class StockItemAdjust(BaseModel):
+    action: str = Field(..., pattern="^(in|used)$")
+    amount: float = Field(..., gt=0)
+
+
+class StockItemRead(BaseModel):
+    id: int
+    profile_id: str
+    site_or_group: str
+    item_name: str
+    unit: str
+    quantity_in: float
+    quantity_used: float
+    remaining: float
+    low_threshold: float
+    is_low: bool
+    updated_at: datetime
+
+
+class CustomProfileCreate(BaseModel):
+    brand_name: str = Field(..., min_length=2, max_length=40)
+    entity_label: str = Field(default="Project", min_length=2, max_length=24)
+    income_label: str = Field(default="Income", min_length=2, max_length=24)
+    loss_label: str = Field(default="Wastage / Loss", min_length=2, max_length=28)
+    categories: str = Field(default="Materials, Labor, Transport, General", min_length=2)
+
+
 class AssistantRequest(BaseModel):
     text: str = Field(..., min_length=1)
-    language: str = "tenglish"  # "telugu", "tenglish", "english"
+    language: str = "tenglish"
+    profile_id: str = "farmer"
     voice: str = "flux-pavan-te"
     speed: float = Field(default=1.0, ge=0.5, le=1.5)
     speak_telugu: bool = True
@@ -64,6 +104,7 @@ class AssistantResponse(BaseModel):
     reply_tenglish: str = ""
     language: str
     saved_transaction: Optional[TransactionRead] = None
+    updated_stock: Optional[StockItemRead] = None
     audio_base64: Optional[str] = None
     extracted_data: Optional[Dict[str, Any]] = None
     needs_confirmation: bool = False
@@ -72,6 +113,7 @@ class AssistantResponse(BaseModel):
 
 class ChatLogRead(BaseModel):
     id: int
+    profile_id: str = "farmer"
     user_message: str
     assistant_reply: str
     language: str

@@ -1,7 +1,9 @@
 import asyncio
 import base64
 import inspect
+import re
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -14,12 +16,22 @@ from sqlmodel import Session, delete, select
 
 try:
     from backend.database import create_db_and_tables, get_session
-    from backend.models import ChatLog, Transaction
+    from backend.models import ChatLog, CustomProfile, StockItem, Transaction
+    from backend.profiles import (
+        BUILTIN_PROFILES,
+        build_custom_profile,
+        resolve_profile,
+        serialize_profile_public,
+    )
     from backend.schemas import (
         AssistantRequest,
         AssistantResponse,
         ChatLogRead,
+        CustomProfileCreate,
         DashboardSummary,
+        StockItemAdjust,
+        StockItemCreate,
+        StockItemRead,
         TTSRequest,
         TransactionBatchCreate,
         TransactionCreate,
@@ -42,12 +54,22 @@ try:
     )
 except ImportError:
     from database import create_db_and_tables, get_session
-    from models import ChatLog, Transaction
+    from models import ChatLog, CustomProfile, StockItem, Transaction
+    from profiles import (
+        BUILTIN_PROFILES,
+        build_custom_profile,
+        resolve_profile,
+        serialize_profile_public,
+    )
     from schemas import (
         AssistantRequest,
         AssistantResponse,
         ChatLogRead,
+        CustomProfileCreate,
         DashboardSummary,
+        StockItemAdjust,
+        StockItemCreate,
+        StockItemRead,
         TTSRequest,
         TransactionBatchCreate,
         TransactionCreate,
@@ -123,9 +145,9 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="RythuMitra AI Backend",
-    description="Telugu, Tenglish & English Voice-Based Farm Budget Assistant",
-    version="2.0.0",
+    title="RythuMitra AI — Multi-Profession Suite",
+    description="Voice-First AI Financial, Stock & Weather Assistant for Farmers, Builders, Shopkeepers & Custom Businesses",
+    version="3.0.0",
     lifespan=lifespan,
 )
 
@@ -138,7 +160,90 @@ app.add_middleware(
 )
 
 
-# --- Request Models for Member 2 PDF Endpoints ---
+# --- Helpers ---
+
+def _get_active_profile(session: Session, profile_id: Optional[str]) -> dict:
+    custom_rows = session.exec(select(CustomProfile)).all()
+    return resolve_profile(profile_id, custom_records=custom_rows)
+
+
+def _serialize_stock(item: StockItem) -> StockItemRead:
+    remaining = round(max(0.0, float(item.quantity_in) - float(item.quantity_used)), 2)
+    return StockItemRead(
+        id=item.id,
+        profile_id=item.profile_id,
+        site_or_group=item.site_or_group,
+        item_name=item.item_name,
+        unit=item.unit,
+        quantity_in=round(float(item.quantity_in), 2),
+        quantity_used=round(float(item.quantity_used), 2),
+        remaining=remaining,
+        low_threshold=round(float(item.low_threshold), 2),
+        is_low=remaining <= float(item.low_threshold),
+        updated_at=item.updated_at,
+    )
+
+
+def _upsert_stock_movement(
+    session: Session,
+    profile_id: str,
+    site_or_group: str,
+    item_name: str,
+    unit: str,
+    action: str,
+    quantity: float,
+) -> StockItemRead:
+    clean_name = (item_name or "Item").strip()
+    clean_site = (site_or_group or "General").strip() or "General"
+    clean_unit = (unit or "units").strip() or "units"
+    qty = float(quantity)
+
+    existing_items = session.exec(
+        select(StockItem).where(StockItem.profile_id == profile_id)
+    ).all()
+    match = next(
+        (
+            it
+            for it in existing_items
+            if it.item_name.strip().lower() == clean_name.lower()
+            and it.site_or_group.strip().lower() == clean_site.lower()
+        ),
+        None,
+    )
+
+    if match is None:
+        default_low = 500.0 if clean_unit.lower() in ("pcs", "bricks") else (100.0 if clean_unit.lower() == "kg" else 10.0)
+        match = StockItem(
+            profile_id=profile_id,
+            site_or_group=clean_site,
+            item_name=clean_name,
+            unit=clean_unit,
+            quantity_in=qty if action == "in" else 0.0,
+            quantity_used=qty if action == "used" else 0.0,
+            low_threshold=default_low,
+            updated_at=datetime.now(timezone.utc),
+        )
+    else:
+        if action == "in":
+            match.quantity_in = round(float(match.quantity_in) + qty, 2)
+        else:
+            match.quantity_used = round(float(match.quantity_used) + qty, 2)
+        match.updated_at = datetime.now(timezone.utc)
+
+    session.add(match)
+    session.commit()
+    session.refresh(match)
+    return _serialize_stock(match)
+
+
+def _slugify(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
+    if not slug or slug in BUILTIN_PROFILES:
+        slug = f"custom-{slug or 'biz'}"
+    return slug[:30]
+
+
+# --- Member 2 PDF Models ---
 
 class TextRequest(BaseModel):
     message: str
@@ -164,7 +269,6 @@ class CropSaleCreate(BaseModel):
 
 
 async def _fallback_understand(user_text: str, session: Session) -> dict:
-    """Adapt services/ai_service.py to Member 1's ai_agent contract."""
     summary = get_financial_summary(session)
     summary_context = (
         f"Expenses: ₹{summary['total_expenses']:,.0f}, "
@@ -172,11 +276,7 @@ async def _fallback_understand(user_text: str, session: Session) -> dict:
         f"Estimated Net Result: ₹{summary['estimated_net_result']:,.0f}, "
         f"Reported Crop Losses (separate): {summary['crop_loss_count']}."
     )
-    res = await analyze_farmer_message(
-        text=user_text,
-        language="tenglish",
-        summary_context=summary_context,
-    )
+    res = await analyze_farmer_message(text=user_text, language="tenglish", summary_context=summary_context)
     intent_map = {
         "log_expense": "add_expense",
         "log_sale": "add_crop_sale",
@@ -184,10 +284,8 @@ async def _fallback_understand(user_text: str, session: Session) -> dict:
         "get_summary": "get_summary",
         "advice": "general_chat",
     }
-    raw_intent = res.get("intent", "advice")
-    mapped_intent = intent_map.get(raw_intent, "general_chat")
     return {
-        "intent": mapped_intent,
+        "intent": intent_map.get(res.get("intent", "advice"), "general_chat"),
         "data": res.get("extracted_data") or {},
         "reply_telugu": res.get("reply_telugu", res.get("reply_text", "")),
         "reply_tenglish": res.get("reply_tenglish", res.get("reply_text", "")),
@@ -224,27 +322,11 @@ async def process_farmer_intent(user_text: str, session: Session) -> dict:
     reply_en = ai_result.get("reply_tenglish", "")
 
     if intent == "add_expense" and data.get("amount"):
-        add_expense(
-            session,
-            data.get("category") or "other",
-            float(data["amount"]),
-            data.get("description") or user_text,
-        )
+        add_expense(session, data.get("category") or "other", float(data["amount"]), data.get("description") or user_text)
     elif intent == "add_crop_loss":
-        add_crop_loss(
-            session,
-            data.get("crop_name") or "Crop",
-            data.get("affected_area") or "Not specified",
-            data.get("reason") or user_text,
-        )
+        add_crop_loss(session, data.get("crop_name") or "Crop", data.get("affected_area") or "Not specified", data.get("reason") or user_text)
     elif intent == "add_crop_sale" and data.get("quantity") and data.get("price_per_unit"):
-        add_crop_sale(
-            session,
-            data.get("crop_name") or "Crop",
-            float(data["quantity"]),
-            data.get("unit") or "quintals",
-            float(data["price_per_unit"]),
-        )
+        add_crop_sale(session, data.get("crop_name") or "Crop", float(data["quantity"]), data.get("unit") or "quintals", float(data["price_per_unit"]))
 
     summary = get_financial_summary(session)
     if intent in ("get_summary", "get_expenses", "get_sales", "get_losses"):
@@ -284,15 +366,15 @@ async def process_farmer_intent(user_text: str, session: Session) -> dict:
     }
 
 
-def _get_recent_history(session: Session, limit: int = 4) -> list:
+def _get_recent_history(session: Session, profile_id: str, limit: int = 4) -> list:
     logs = session.exec(
-        select(ChatLog).order_by(ChatLog.created_at.desc()).limit(limit)
+        select(ChatLog)
+        .where(ChatLog.profile_id == profile_id)
+        .order_by(ChatLog.created_at.desc())
+        .limit(limit)
     ).all()
     logs.reverse()
-    return [
-        {"user": log.user_message, "assistant": log.assistant_reply}
-        for log in logs
-    ]
+    return [{"user": log.user_message, "assistant": log.assistant_reply} for log in logs]
 
 
 # --- Health & Meta ---
@@ -301,8 +383,8 @@ def _get_recent_history(session: Session, limit: int = 4) -> list:
 def health_check():
     return {
         "status": "ok",
-        "app": "RythuMitra AI",
-        "version": "2.0.0",
+        "app": "RythuMitra AI Multi-Profession Suite",
+        "version": "3.0.0",
         "member1_ai_loaded": HAS_MEMBER1_AI,
         "member1_voice_loaded": HAS_MEMBER1_VOICE,
     }
@@ -313,11 +395,136 @@ def list_voices():
     return {"voices": AVAILABLE_TELUGU_VOICES}
 
 
+# --- Profession / Workspace Profiles ---
+
+@app.get("/api/profiles")
+def list_profiles(session: Session = Depends(get_session)):
+    builtins = [serialize_profile_public(p) for p in BUILTIN_PROFILES.values()]
+    custom_rows = session.exec(select(CustomProfile).order_by(CustomProfile.created_at.asc())).all()
+    customs = [serialize_profile_public(build_custom_profile(row)) for row in custom_rows]
+    return {"profiles": [*builtins, *customs]}
+
+
+@app.post("/api/profiles/custom")
+def create_custom_profile(
+    payload: CustomProfileCreate,
+    session: Session = Depends(get_session),
+):
+    slug = _slugify(payload.brand_name)
+    existing = session.exec(select(CustomProfile).where(CustomProfile.slug == slug)).first()
+    if existing:
+        existing.brand_name = payload.brand_name.strip()
+        existing.entity_label = payload.entity_label.strip()
+        existing.income_label = payload.income_label.strip()
+        existing.loss_label = payload.loss_label.strip()
+        existing.categories_csv = payload.categories.strip()
+        session.add(existing)
+        session.commit()
+        session.refresh(existing)
+        return serialize_profile_public(build_custom_profile(existing))
+
+    row = CustomProfile(
+        slug=slug,
+        brand_name=payload.brand_name.strip(),
+        entity_label=payload.entity_label.strip(),
+        income_label=payload.income_label.strip(),
+        loss_label=payload.loss_label.strip(),
+        categories_csv=payload.categories.strip(),
+    )
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return serialize_profile_public(build_custom_profile(row))
+
+
+@app.delete("/api/profiles/custom/{slug}")
+def delete_custom_profile(slug: str, session: Session = Depends(get_session)):
+    row = session.exec(select(CustomProfile).where(CustomProfile.slug == slug)).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Custom profile not found")
+    session.delete(row)
+    session.commit()
+    return {"deleted": slug}
+
+
+# --- Stock / Materials Inventory Endpoints ---
+
+@app.get("/api/stock", response_model=List[StockItemRead])
+def list_stock(profile: str = "builder", session: Session = Depends(get_session)):
+    active = _get_active_profile(session, profile)
+    items = session.exec(
+        select(StockItem)
+        .where(StockItem.profile_id == active["id"])
+        .order_by(StockItem.updated_at.desc())
+    ).all()
+    return [_serialize_stock(it) for it in items]
+
+
+@app.post("/api/stock", response_model=StockItemRead)
+def create_stock(payload: StockItemCreate, session: Session = Depends(get_session)):
+    active = _get_active_profile(session, payload.profile_id)
+    item = StockItem(
+        profile_id=active["id"],
+        site_or_group=payload.site_or_group.strip() or active["default_entity"],
+        item_name=payload.item_name.strip(),
+        unit=payload.unit.strip() or "bags",
+        quantity_in=payload.quantity_in,
+        quantity_used=payload.quantity_used,
+        low_threshold=payload.low_threshold,
+        updated_at=datetime.now(timezone.utc),
+    )
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return _serialize_stock(item)
+
+
+@app.post("/api/stock/{item_id}/adjust", response_model=StockItemRead)
+def adjust_stock(
+    item_id: int,
+    payload: StockItemAdjust,
+    session: Session = Depends(get_session),
+):
+    item = session.get(StockItem, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Stock item not found")
+    if payload.action == "in":
+        item.quantity_in = round(float(item.quantity_in) + float(payload.amount), 2)
+    else:
+        item.quantity_used = round(float(item.quantity_used) + float(payload.amount), 2)
+    item.updated_at = datetime.now(timezone.utc)
+    session.add(item)
+    session.commit()
+    session.refresh(item)
+    return _serialize_stock(item)
+
+
+@app.delete("/api/stock/{item_id}")
+def delete_stock(item_id: int, session: Session = Depends(get_session)):
+    item = session.get(StockItem, item_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Stock item not found")
+    session.delete(item)
+    session.commit()
+    return {"deleted": item_id}
+
+
+# --- Insights & Live Weather ---
+
 @app.get("/api/insights")
-def get_insights(session: Session = Depends(get_session)):
-    summary = compute_dashboard_summary(session)
+def get_insights(profile: str = "farmer", session: Session = Depends(get_session)):
+    active = _get_active_profile(session, profile)
+    summary = compute_dashboard_summary(session, profile_id=active["id"])
+    stock_rows = session.exec(
+        select(StockItem).where(StockItem.profile_id == active["id"])
+    ).all()
+    stock_dicts = [_serialize_stock(s).model_dump() for s in stock_rows]
     if generate_smart_insights is not None:
-        items = generate_smart_insights(summary.model_dump())
+        items = generate_smart_insights(
+            summary.model_dump(),
+            profile=active,
+            stock_items=stock_dicts,
+        )
     else:
         items = []
     return {"insights": items}
@@ -328,10 +535,16 @@ async def get_weather(
     lat: Optional[float] = None,
     lon: Optional[float] = None,
     city: Optional[str] = None,
+    profile: str = "farmer",
+    session: Session = Depends(get_session),
 ):
-    """Live weather & crop-growing suitability advisory (Open-Meteo, no API key needed)."""
+    """Live weather & suitability advisory (farming or construction mode)."""
+    active = _get_active_profile(session, profile)
+    mode = active.get("weather_mode", "farming")
+    if mode == "compact":
+        mode = "farming"
     try:
-        return await asyncio.to_thread(fetch_weather_advisory, lat, lon, city)
+        return await asyncio.to_thread(fetch_weather_advisory, lat, lon, city, mode)
     except ValueError as err:
         raise HTTPException(status_code=404, detail=str(err))
     except Exception as err:
@@ -360,18 +573,34 @@ _CROP_NAMES = (
     "టమాటా", "వేరుశెనగ", "చెరకు", "కూరగాయలు", "పెసలు", "మినుములు", "కందులు",
 )
 
+_BUILDER_WEATHER_WORDS = (
+    "slab", "concrete", "pour", "pouring", "brickwork", "masonry",
+    "plaster", "plastering", "paint", "painting", "roof", "roofing",
+    "curing", "స్లాబ్", "కాంక్రీట్", "పెయింటింగ్", "ఇటుక పని", "ప్లాస్టరింగ్",
+)
 
-def _is_sowing_question(text: str, intent: str, amount) -> bool:
-    """Trigger live-weather -> Gemini crop advice ONLY for sowing/planting/growing questions."""
+
+def _is_weather_advisory_question(text: str, intent: str, amount, profile: dict) -> bool:
     if intent in ("log_expense", "log_sale", "log_loss") and amount is not None and float(amount) > 0:
         return False
     lower = (text or "").lower()
     raw = text or ""
+
+    if profile.get("weather_mode") == "construction":
+        has_task = any(w in lower or w in raw for w in _BUILDER_WEATHER_WORDS)
+        has_ask = any(
+            k in lower or k in raw
+            for k in ("can i", "can we", "good", "ok", "okay", "should", "today", "tomorrow", "veyocha", "వేయొచ్చా", "వచ్చా", "అనుకూల")
+        )
+        return has_task and has_ask
+
+    if profile.get("weather_mode") != "farming":
+        return False
+
     has_sowing_verb = any(k in lower or k in raw for k in _SOWING_KEYWORDS)
     has_crop_name = any(c in lower or c in raw for c in _CROP_NAMES)
     if has_sowing_verb and has_crop_name:
         return True
-    # Direct questions like "can I sow today?" or "పంట వేయొచ్చా?" even without naming a crop
     explicit_sow = (
         "can i sow", "can i plant", "good for sowing", "good for growing",
         "ok to sow", "ok to plant", "sow today", "plant today",
@@ -405,29 +634,30 @@ def create_crop_loss(payload: CropLossCreate, session: Session = Depends(get_ses
 
 @app.post("/api/crop-sales")
 def create_crop_sale(payload: CropSaleCreate, session: Session = Depends(get_session)):
-    return add_crop_sale(
-        session,
-        payload.crop_name,
-        payload.quantity,
-        payload.unit,
-        payload.price_per_unit,
-    )
+    return add_crop_sale(session, payload.crop_name, payload.quantity, payload.unit, payload.price_per_unit)
 
 
-# --- Dashboard & Ledger Endpoints ---
+# --- Multi-Workspace Dashboard & Ledger Endpoints ---
 
 @app.get("/api/summary", response_model=DashboardSummary)
-def get_summary(session: Session = Depends(get_session)):
-    return compute_dashboard_summary(session)
+def get_summary(profile: str = "farmer", session: Session = Depends(get_session)):
+    active = _get_active_profile(session, profile)
+    return compute_dashboard_summary(session, profile_id=active["id"])
 
 
 @app.get("/api/transactions", response_model=List[TransactionRead])
 def list_transactions(
+    profile: str = "farmer",
     tx_type: Optional[str] = None,
     search: Optional[str] = None,
     session: Session = Depends(get_session),
 ):
-    query = select(Transaction).order_by(Transaction.created_at.desc())
+    active = _get_active_profile(session, profile)
+    query = (
+        select(Transaction)
+        .where(Transaction.profile_id == active["id"])
+        .order_by(Transaction.created_at.desc())
+    )
     if tx_type in ("expense", "sale", "loss"):
         query = query.where(Transaction.tx_type == tx_type)
     items = session.exec(query).all()
@@ -446,7 +676,10 @@ def list_transactions(
 
 @app.post("/api/transactions", response_model=TransactionRead)
 def create_transaction(payload: TransactionCreate, session: Session = Depends(get_session)):
-    tx = Transaction(**payload.model_dump())
+    active = _get_active_profile(session, payload.profile_id)
+    data = payload.model_dump()
+    data["profile_id"] = active["id"]
+    tx = Transaction(**data)
     session.add(tx)
     session.commit()
     session.refresh(tx)
@@ -460,7 +693,10 @@ def create_transactions_batch(
 ):
     created: List[Transaction] = []
     for item in payload.items:
-        tx = Transaction(**item.model_dump())
+        active = _get_active_profile(session, item.profile_id)
+        data = item.model_dump()
+        data["profile_id"] = active["id"]
+        tx = Transaction(**data)
         session.add(tx)
         created.append(tx)
     session.commit()
@@ -499,40 +735,52 @@ def delete_transaction(tx_id: int, session: Session = Depends(get_session)):
 
 
 @app.post("/api/seed-demo")
-def seed_demo_data(session: Session = Depends(get_session)):
-    """Populate sample farm records for quick hackathon demos."""
-    existing = session.exec(select(Transaction)).first()
+def seed_demo_data(profile: str = "farmer", session: Session = Depends(get_session)):
+    active = _get_active_profile(session, profile)
+    pid = active["id"]
+    existing = session.exec(select(Transaction).where(Transaction.profile_id == pid)).first()
     if existing:
-        return {"message": "Demo data already present"}
+        return {"message": f"Demo data already present for {active['short_label']} mode"}
 
-    samples = [
-        Transaction(tx_type="expense", amount=4500, category="Seeds", crop="Paddy", description="BPT-5204 Paddy seeds"),
-        Transaction(tx_type="expense", amount=3200, category="Fertilizer", crop="Paddy", description="Urea and DAP bags"),
-        Transaction(tx_type="expense", amount=6000, category="Labor", crop="Paddy", description="Transplanting labor"),
-        Transaction(tx_type="expense", amount=1800, category="Irrigation", crop="Chilli", description="Motor diesel & drip line"),
-        Transaction(tx_type="loss", amount=2500, category="Weather Loss", crop="Chilli", description="Unseasonal rain damage (2 acres • farmer reported)"),
-        Transaction(tx_type="sale", amount=28500, category="Crop Sale", crop="Paddy", description="12 quintals @ ₹2,375 mandi sale"),
-    ]
-    for item in samples:
-        session.add(item)
+    records = active.get("demo_records") or []
+    for item in records:
+        session.add(Transaction(profile_id=pid, **item))
+
+    stock_records = active.get("demo_stock") or []
+    if stock_records:
+        existing_stock = session.exec(select(StockItem).where(StockItem.profile_id == pid)).first()
+        if not existing_stock:
+            for s_item in stock_records:
+                session.add(StockItem(profile_id=pid, **s_item))
+
     session.commit()
-    return {"message": "Added 6 demo farm records"}
+    return {"message": f"Loaded {len(records)} demo records for {active['short_label']} mode!"}
 
 
 @app.get("/api/export/csv", response_class=PlainTextResponse)
-def export_csv(session: Session = Depends(get_session)):
-    csv_data = export_transactions_csv(session)
+def export_csv(profile: str = "farmer", session: Session = Depends(get_session)):
+    active = _get_active_profile(session, profile)
+    csv_data = export_transactions_csv(
+        session,
+        profile_id=active["id"],
+        entity_label=active["entity_label"],
+    )
+    filename = f"{active['id']}_ledger.csv"
     return PlainTextResponse(
         content=csv_data,
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=rythumitra_records.csv"},
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
 
-# --- Multimodal Bill / Handwritten Diary Scanner ---
+# --- Multimodal Bill / Receipt / Diary Scanner ---
 
 @app.post("/api/scan-bill")
-async def scan_bill_endpoint(image: UploadFile = File(...)):
+async def scan_bill_endpoint(
+    image: UploadFile = File(...),
+    profile: str = Form("farmer"),
+    session: Session = Depends(get_session),
+):
     if not HAS_MEMBER1_AI or extract_bill_items is None:
         raise HTTPException(
             status_code=503,
@@ -549,8 +797,9 @@ async def scan_bill_endpoint(image: UploadFile = File(...)):
     if len(image_bytes) > MAX_BILL_IMAGE_BYTES:
         raise HTTPException(status_code=400, detail="Image is too large. Please keep it under 10 MB.")
 
+    active = _get_active_profile(session, profile)
     try:
-        result = await asyncio.to_thread(extract_bill_items, image_bytes, content_type)
+        result = await asyncio.to_thread(extract_bill_items, image_bytes, content_type, active)
         return result
     except ValueError as err:
         raise HTTPException(status_code=503, detail=str(err))
@@ -558,21 +807,30 @@ async def scan_bill_endpoint(image: UploadFile = File(...)):
         raise HTTPException(status_code=502, detail=f"Could not scan bill: {err}")
 
 
-# --- Chat History ---
+# --- Chat History (Per Profile) ---
 
 @app.get("/api/chat-history", response_model=List[ChatLogRead])
-def get_chat_history(limit: int = 20, session: Session = Depends(get_session)):
+def get_chat_history(
+    profile: str = "farmer",
+    limit: int = 20,
+    session: Session = Depends(get_session),
+):
+    active = _get_active_profile(session, profile)
     safe_limit = max(1, min(limit, 50))
     logs = session.exec(
-        select(ChatLog).order_by(ChatLog.created_at.desc()).limit(safe_limit)
+        select(ChatLog)
+        .where(ChatLog.profile_id == active["id"])
+        .order_by(ChatLog.created_at.desc())
+        .limit(safe_limit)
     ).all()
     logs.reverse()
     return logs
 
 
 @app.post("/api/chat-history/clear")
-def clear_chat_history(session: Session = Depends(get_session)):
-    session.exec(delete(ChatLog))
+def clear_chat_history(profile: str = "farmer", session: Session = Depends(get_session)):
+    active = _get_active_profile(session, profile)
+    session.exec(delete(ChatLog).where(ChatLog.profile_id == active["id"]))
     session.commit()
     return {"cleared": True}
 
@@ -581,20 +839,25 @@ def clear_chat_history(session: Session = Depends(get_session)):
 
 @app.post("/api/assistant", response_model=AssistantResponse)
 async def assistant_chat(payload: AssistantRequest, session: Session = Depends(get_session)):
-    summary = compute_dashboard_summary(session)
+    active = _get_active_profile(session, payload.profile_id)
+    pid = active["id"]
+    summary = compute_dashboard_summary(session, profile_id=pid)
     summary_text = format_summary_for_ai(summary)
-    history = _get_recent_history(session, limit=4)
+    history = _get_recent_history(session, profile_id=pid, limit=4)
 
     ai_result = await analyze_farmer_message(
         text=payload.text,
         language=payload.language,
         summary_context=summary_text,
         conversation_history=history,
+        profile=active,
     )
 
     intent = ai_result.get("intent", "advice")
     amount = ai_result.get("amount")
+    extracted = ai_result.get("extracted_data") or {}
     saved_tx = None
+    updated_stock = None
     needs_confirmation = False
     pending_tx = None
 
@@ -608,38 +871,43 @@ async def assistant_chat(payload: AssistantRequest, session: Session = Depends(g
     reply_telugu = str(ai_result.get("reply_telugu") or reply_text)
     reply_tenglish = str(ai_result.get("reply_tenglish") or reply_text)
 
-    # ONLY when the farmer asks about sowing/planting/adding/growing a crop:
-    # fetch live weather and send BOTH the question + weather straight to Gemini.
-    if _is_sowing_question(payload.text, intent, amount):
+    # Weather-grounded Gemini advisory ONLY when asking to sow/grow (Farmer) or concrete/paint (Builder)
+    if _is_weather_advisory_question(payload.text, intent, amount, active):
         try:
+            w_mode = "construction" if active.get("weather_mode") == "construction" else "farming"
             weather = await asyncio.to_thread(
                 fetch_weather_advisory,
                 payload.weather_lat,
                 payload.weather_lon,
                 payload.weather_city,
+                w_mode,
             )
             advisory = await answer_sowing_question(
                 text=payload.text,
                 language=payload.language,
                 weather_data=weather,
                 conversation_history=history,
+                profile=active,
             )
             if advisory:
                 ai_result = advisory
                 intent = advisory["intent"]
                 amount = None
+                extracted = advisory.get("extracted_data") or {}
                 reply_text = advisory["reply_text"]
                 reply_telugu = advisory["reply_telugu"]
                 reply_tenglish = advisory["reply_tenglish"]
         except Exception as err:
-            print(f"[Crop Advisory] Gemini+Weather fallback error: {err}")
+            print(f"[Weather Advisory] Gemini error: {err}")
 
+    # Log financial transaction
     if intent in intent_to_type and amount is not None and float(amount) > 0:
         tx_data = {
+            "profile_id": pid,
             "tx_type": intent_to_type[intent],
             "amount": float(amount),
             "category": str(ai_result.get("category") or "General"),
-            "crop": str(ai_result.get("crop") or "General"),
+            "crop": str(ai_result.get("crop") or active["default_entity"]),
             "description": str(ai_result.get("description") or payload.text)[:150],
             "language": payload.language,
             "raw_input": payload.text,
@@ -658,8 +926,38 @@ async def assistant_chat(payload: AssistantRequest, session: Session = Depends(g
             session.refresh(tx)
             saved_tx = TransactionRead.model_validate(tx, from_attributes=True)
 
+    # Automatic Stock Quantity Tracking (e.g., "+50 bags cement" or "-15 bags used")
+    stock_action = extracted.get("stock_action")
+    stock_qty = extracted.get("quantity")
+    stock_item_name = extracted.get("item_name") or (
+        ai_result.get("category") if stock_action else None
+    )
+    if (
+        not needs_confirmation
+        and stock_action in ("in", "used")
+        and stock_qty is not None
+        and float(stock_qty) > 0
+        and stock_item_name
+    ):
+        updated_stock = _upsert_stock_movement(
+            session=session,
+            profile_id=pid,
+            site_or_group=str(ai_result.get("crop") or active["default_entity"]),
+            item_name=str(stock_item_name),
+            unit=str(extracted.get("unit") or "bags"),
+            action=stock_action,
+            quantity=float(stock_qty),
+        )
+        if intent == "stock_update":
+            rem = updated_stock.remaining
+            rem_fmt = int(rem) if rem.is_integer() else rem
+            reply_telugu = f"{updated_stock.item_name} స్టాక్ అప్డేట్ అయింది. మిగిలినవి {rem_fmt} {updated_stock.unit}."
+            reply_tenglish = f"{updated_stock.item_name} stock updated: {rem_fmt} {updated_stock.unit} remaining."
+            reply_text = reply_telugu if payload.language == "telugu" else reply_tenglish
+
     session.add(
         ChatLog(
+            profile_id=pid,
             user_message=payload.text,
             assistant_reply=reply_text,
             language=payload.language,
@@ -668,7 +966,6 @@ async def assistant_chat(payload: AssistantRequest, session: Session = Depends(g
     )
     session.commit()
 
-    # Optional deferred TTS: clients can pass include_audio=False for instant text response
     audio_b64 = None
     if payload.include_audio:
         tts_text = (
@@ -695,8 +992,9 @@ async def assistant_chat(payload: AssistantRequest, session: Session = Depends(g
         reply_tenglish=reply_tenglish,
         language=payload.language,
         saved_transaction=saved_tx,
+        updated_stock=updated_stock,
         audio_base64=audio_b64,
-        extracted_data=ai_result.get("extracted_data"),
+        extracted_data=extracted,
         needs_confirmation=needs_confirmation,
         pending_transaction=pending_tx,
     )
@@ -704,7 +1002,6 @@ async def assistant_chat(payload: AssistantRequest, session: Session = Depends(g
 
 @app.post("/api/tts")
 async def tts_endpoint(payload: TTSRequest):
-    """Synthesize speech separately so assistant text replies return immediately."""
     audio_b64 = await synthesize_speech(
         payload.text,
         language=payload.language,
@@ -718,6 +1015,7 @@ async def tts_endpoint(payload: TTSRequest):
 async def voice_upload(
     audio: UploadFile = File(...),
     language: str = Form("tenglish"),
+    profile_id: str = Form("farmer"),
     voice: str = Form("flux-pavan-te"),
     speed: float = Form(1.0),
     speak_telugu: bool = Form(True),
@@ -727,11 +1025,13 @@ async def voice_upload(
     weather_lon: Optional[float] = Form(None),
     session: Session = Depends(get_session),
 ):
+    active = _get_active_profile(session, profile_id)
     audio_bytes = await audio.read()
     transcript = await transcribe_audio(
         audio_bytes=audio_bytes,
         content_type=audio.content_type or "audio/webm",
         language=language,
+        keyterms=active.get("keyterms"),
     )
     if not transcript:
         raise HTTPException(
@@ -742,6 +1042,7 @@ async def voice_upload(
     req = AssistantRequest(
         text=transcript,
         language=language,
+        profile_id=active["id"],
         voice=voice,
         speed=speed,
         speak_telugu=speak_telugu,

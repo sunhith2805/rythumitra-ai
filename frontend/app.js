@@ -21,6 +21,9 @@ let currentBillItems = [];
 let currentBillPreviewUrl = null;
 let searchDebounceTimer = null;
 let latestWeather = null;
+let allProfiles = [];
+let activeProfile = null;
+let activeProfileId = localStorage.getItem("rm_profile") || "farmer";
 
 // Persisted Voice Settings
 const prefs = {
@@ -83,6 +86,19 @@ const weatherSearchForm = document.getElementById("weatherSearchForm");
 const weatherCityInput = document.getElementById("weatherCityInput");
 const weatherGeoBtn = document.getElementById("weatherGeoBtn");
 const weatherSpeakBtn = document.getElementById("weatherSpeakBtn");
+const weatherCard = document.getElementById("weatherCard");
+
+// Multi-Mode & Stock Elements
+const modeTabs = document.getElementById("modeTabs");
+const addCustomModeBtn = document.getElementById("addCustomModeBtn");
+const customModeModal = document.getElementById("customModeModal");
+const customModeForm = document.getElementById("customModeForm");
+const closeCustomModeModal = document.getElementById("closeCustomModeModal");
+const cancelCustomModeBtn = document.getElementById("cancelCustomModeBtn");
+const stockSection = document.getElementById("stockSection");
+const toggleAddStockBtn = document.getElementById("toggleAddStockBtn");
+const addStockForm = document.getElementById("addStockForm");
+const stockGrid = document.getElementById("stockGrid");
 
 // --- Quick Chips per Language ---
 const CHIP_SETS = {
@@ -344,6 +360,19 @@ function appendBotBubble(data, originalText = "") {
   } else if (data.saved_transaction) {
     receiptBlock = buildReceiptHtml(data.saved_transaction, data.extracted_data, false);
   }
+  if (data.updated_stock) {
+    const st = data.updated_stock;
+    receiptBlock += `
+      <div class="receipt-card ${st.is_low ? "loss" : ""}">
+        <div class="receipt-left">
+          <span class="receipt-title">Stock Updated: ${escapeHtml(st.item_name)} (${escapeHtml(st.site_or_group)})</span>
+          <span class="receipt-sub">In: ${st.quantity_in} • Used: ${st.quantity_used}${st.is_low ? " • LOW STOCK!" : ""}</span>
+        </div>
+        <div class="receipt-right">
+          <strong class="receipt-amount tabular">${st.remaining} ${escapeHtml(st.unit)}</strong>
+        </div>
+      </div>`;
+  }
 
   wrap.innerHTML = `
     <div class="msg-avatar">RM</div>
@@ -455,6 +484,7 @@ async function sendToAssistant(text, { sourceLabel = "Typed", confirmed = false,
       body: JSON.stringify({
         text,
         language,
+        profile_id: activeProfileId,
         voice: prefs.voice,
         speed: prefs.speed,
         speak_telugu: prefs.speakTelugu,
@@ -542,6 +572,7 @@ async function uploadVoiceBlob(blob) {
   const formData = new FormData();
   formData.append("audio", blob, "recording.webm");
   formData.append("language", prefs.language);
+  formData.append("profile_id", activeProfileId);
   formData.append("voice", prefs.voice);
   formData.append("speed", String(prefs.speed));
   formData.append("speak_telugu", String(prefs.speakTelugu));
@@ -701,11 +732,13 @@ function updateBillTotal() {
 }
 
 function renderBillScanResult(data, previewUrl) {
+  const defaultEntity = (activeProfile && activeProfile.default_entity) || "General";
+  const billCats = (activeProfile && activeProfile.categories) || ["Fertilizer", "Seeds", "Labor", "General"];
   currentBillItems = (data.items || []).map((item) => ({
     selected: true,
     tx_type: item.tx_type || "expense",
     category: mapBackendCategory(item.category),
-    crop: item.crop_name || "General",
+    crop: item.crop_name || defaultEntity,
     amount: Number(item.amount || 0),
     description: item.description || "",
   }));
@@ -714,7 +747,7 @@ function renderBillScanResult(data, previewUrl) {
     <div class="bill-preview">
       <img src="${previewUrl}" alt="Uploaded bill preview" />
       <div>
-        <strong>${escapeHtml(data.vendor || "Scanned Farm Bill / Diary")}</strong>
+        <strong>${escapeHtml(data.vendor || "Scanned Bill / Invoice")}</strong>
         <p class="card-sub">${escapeHtml(data.date || "Detected by Gemini Vision")}</p>
         <p class="msg-ten" style="margin-top:6px;">${escapeHtml(prefs.language === "telugu" ? data.reply_telugu : data.reply_tenglish)}</p>
       </div>
@@ -732,12 +765,13 @@ function renderBillScanResult(data, previewUrl) {
   currentBillItems.forEach((item, idx) => {
     const row = document.createElement("div");
     row.className = "bill-row";
+    const opts = billCats.includes(item.category) ? billCats : [item.category, ...billCats];
     row.innerHTML = `
       <input type="checkbox" checked data-idx="${idx}" />
       <input type="text" value="${escapeHtml(item.description)}" data-field="description" data-idx="${idx}" placeholder="Description" />
       <select data-field="category" data-idx="${idx}">
-        ${["Fertilizer", "Seeds", "Pesticide", "Labor", "Irrigation", "Machinery", "Transport", "Crop Sale", "General"]
-          .map((c) => `<option value="${c}" ${c === item.category ? "selected" : ""}>${c}</option>`)
+        ${opts
+          .map((c) => `<option value="${escapeHtml(c)}" ${c === item.category ? "selected" : ""}>${escapeHtml(c)}</option>`)
           .join("")}
       </select>
       <input type="number" min="1" step="any" value="${item.amount}" data-field="amount" data-idx="${idx}" />`;
@@ -764,15 +798,33 @@ function renderBillScanResult(data, previewUrl) {
 }
 
 function mapBackendCategory(cat) {
+  const raw = String(cat || "").trim().toLowerCase();
   const map = {
     fertilizers: "Fertilizer",
     seeds: "Seeds",
     labour: "Labor",
     irrigation: "Irrigation",
     transportation: "Transport",
+    cement: "Cement",
+    bricks: "Bricks",
+    steel: "Steel",
+    sand: "Sand",
+    paint: "Paint",
+    tiles: "Tiles",
+    machinery: "Machinery",
+    stock: "Wholesale Stock",
+    rent: "Rent",
+    electricity: "Electricity",
+    staff: "Staff Salary",
+    packaging: "Packaging",
     other: "General",
   };
-  return map[String(cat || "").toLowerCase()] || "General";
+  if (map[raw]) return map[raw];
+  if (activeProfile && activeProfile.categories) {
+    const match = activeProfile.categories.find((c) => c.toLowerCase() === raw);
+    if (match) return match;
+  }
+  return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : "General";
 }
 
 billFileInput.addEventListener("change", async (e) => {
@@ -792,6 +844,7 @@ billFileInput.addEventListener("change", async (e) => {
   try {
     const formData = new FormData();
     formData.append("image", file);
+    formData.append("profile", activeProfileId);
     const res = await fetch(`${API_BASE}/api/scan-bill`, { method: "POST", body: formData });
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
@@ -815,10 +868,11 @@ saveBillBtn.addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         items: selected.map((i) => ({
+          profile_id: activeProfileId,
           tx_type: i.tx_type,
           amount: Number(i.amount),
           category: i.category,
-          crop: i.crop || "General",
+          crop: i.crop || (activeProfile ? activeProfile.default_entity : "General"),
           description: i.description || i.category,
           language: prefs.language,
           raw_input: "Scanned Bill",
@@ -895,6 +949,7 @@ async function deleteTx(id, offerUndo = true) {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              profile_id: backup.profile_id || activeProfileId,
               tx_type: backup.tx_type,
               amount: backup.amount,
               category: backup.category,
@@ -1021,7 +1076,7 @@ function renderCharts(summary) {
 
 // --- Data Loaders ---
 async function loadSummary() {
-  const res = await fetch(`${API_BASE}/api/summary`);
+  const res = await fetch(`${API_BASE}/api/summary?profile=${encodeURIComponent(activeProfileId)}`);
   const data = await res.json();
   latestSummary = data;
 
@@ -1070,7 +1125,7 @@ async function loadSummary() {
 
 async function loadInsights() {
   try {
-    const res = await fetch(`${API_BASE}/api/insights`);
+    const res = await fetch(`${API_BASE}/api/insights?profile=${encodeURIComponent(activeProfileId)}`);
     const data = await res.json();
     const section = document.getElementById("insightsSection");
     const items = data.insights || [];
@@ -1091,10 +1146,10 @@ async function loadInsights() {
 
 async function loadTransactions() {
   const params = new URLSearchParams();
+  params.set("profile", activeProfileId);
   if (currentFilter) params.set("tx_type", currentFilter);
   if (currentSearch.trim()) params.set("search", currentSearch.trim());
-  const qs = params.toString();
-  const res = await fetch(`${API_BASE}/api/transactions${qs ? "?" + qs : ""}`);
+  const res = await fetch(`${API_BASE}/api/transactions?${params.toString()}`);
   const items = await res.json();
   lastTransactions = items;
 
@@ -1144,11 +1199,12 @@ async function loadTransactions() {
 }
 
 async function refreshDashboard() {
-  await Promise.all([loadSummary(), loadTransactions(), loadInsights()]);
+  await Promise.all([loadSummary(), loadTransactions(), loadInsights(), loadStock()]);
 }
 
 function renderQuickChips() {
-  const chips = CHIP_SETS[prefs.language] || CHIP_SETS.tenglish;
+  const chipMap = (activeProfile && activeProfile.quick_chips) || CHIP_SETS;
+  const chips = chipMap[prefs.language] || chipMap.tenglish || CHIP_SETS.tenglish;
   quickChips.innerHTML = chips
     .map((c) => `<button class="chip" type="button" data-text="${escapeHtml(c.text)}">${escapeHtml(c.label)}</button>`)
     .join("");
@@ -1162,7 +1218,17 @@ function renderQuickChips() {
 // --- Load Recent Chat History on Startup ---
 async function loadChatHistory() {
   try {
-    const res = await fetch(`${API_BASE}/api/chat-history?limit=6`);
+    const welcomeTe = (activeProfile && activeProfile.welcome_te) || "నమస్కారం! మీ ఖర్చులు, ఆదాయం లేదా నష్టాలను చెప్పండి.";
+    const welcomeTen = (activeProfile && activeProfile.welcome_ten) || "Namaskaram! Tell me an expense, income, or loss.";
+    chatFeed.innerHTML = `
+      <div class="chat-msg bot welcome-msg">
+        <div class="msg-avatar">${activeProfile && activeProfile.icon ? escapeHtml(activeProfile.icon) : "RM"}</div>
+        <div class="msg-body">
+          <p class="msg-te telugu">${escapeHtml(welcomeTe)}</p>
+          <p class="msg-ten">${escapeHtml(welcomeTen)}</p>
+        </div>
+      </div>`;
+    const res = await fetch(`${API_BASE}/api/chat-history?profile=${encodeURIComponent(activeProfileId)}&limit=6`);
     const logs = await res.json();
     if (!logs.length) return;
     logs.forEach((log) => {
@@ -1170,7 +1236,7 @@ async function loadChatHistory() {
       const wrap = document.createElement("div");
       wrap.className = "chat-msg bot";
       wrap.innerHTML = `
-        <div class="msg-avatar">RM</div>
+        <div class="msg-avatar">AI</div>
         <div class="msg-body">
           <p class="${log.language === "telugu" ? "msg-te telugu" : "msg-ten"}">${escapeHtml(log.assistant_reply)}</p>
         </div>`;
@@ -1182,19 +1248,238 @@ async function loadChatHistory() {
   }
 }
 
+// --- Stock / Materials Inventory Tracker ---
+async function loadStock() {
+  const showByDefault = activeProfile ? Boolean(activeProfile.show_stock) : false;
+  try {
+    const res = await fetch(`${API_BASE}/api/stock?profile=${encodeURIComponent(activeProfileId)}`);
+    const items = await res.json();
+    if (!showByDefault && items.length === 0) {
+      stockSection.classList.add("hidden");
+      return;
+    }
+    stockSection.classList.remove("hidden");
+    if (!items.length) {
+      stockGrid.innerHTML = `<p class="empty-state">No stock items yet. Say "50 bags cement 18000" or click <strong>+ Add Item</strong>.</p>`;
+      return;
+    }
+    stockGrid.innerHTML = items
+      .map((s) => {
+        const pct = s.quantity_in > 0 ? Math.min(100, Math.round((s.remaining / s.quantity_in) * 100)) : 0;
+        const stepIn = s.unit === "pcs" || s.unit === "bricks" ? 500 : s.unit === "kg" ? 50 : 10;
+        const stepUsed = s.unit === "pcs" || s.unit === "bricks" ? 200 : s.unit === "kg" ? 25 : 5;
+        return `
+          <div class="stock-item ${s.is_low ? "low" : ""}">
+            <div class="stock-item-head">
+              <div>
+                <div class="stock-item-name">${escapeHtml(s.item_name)}</div>
+                <div class="stock-site">${escapeHtml(s.site_or_group)}</div>
+              </div>
+              ${s.is_low ? `<span class="low-badge">Low Stock</span>` : ""}
+            </div>
+            <div class="stock-numbers tabular">
+              <span><strong>${s.remaining}</strong> ${escapeHtml(s.unit)} left</span>
+              <span>In: ${s.quantity_in} • Used: ${s.quantity_used}</span>
+            </div>
+            <div class="stock-track"><div class="stock-fill" style="width:${pct}%"></div></div>
+            <div class="stock-actions no-print">
+              <button class="mini-btn" data-stock-adj="${s.id}" data-action="in" data-amt="${stepIn}" type="button">+${stepIn} In</button>
+              <button class="mini-btn" data-stock-adj="${s.id}" data-action="used" data-amt="${stepUsed}" type="button">−${stepUsed} Used</button>
+              <button class="mini-btn danger" data-stock-del="${s.id}" type="button">Remove</button>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    stockGrid.querySelectorAll("[data-stock-adj]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.stockAdj;
+        await fetch(`${API_BASE}/api/stock/${id}/adjust`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: btn.dataset.action, amount: parseFloat(btn.dataset.amt) }),
+        });
+        await Promise.all([loadStock(), loadInsights()]);
+      });
+    });
+
+    stockGrid.querySelectorAll("[data-stock-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await fetch(`${API_BASE}/api/stock/${btn.dataset.stockDel}`, { method: "DELETE" });
+        await Promise.all([loadStock(), loadInsights()]);
+      });
+    });
+  } catch (_) {
+    // Non-critical
+  }
+}
+
+toggleAddStockBtn.addEventListener("click", () => {
+  addStockForm.classList.toggle("hidden");
+});
+
+addStockForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    profile_id: activeProfileId,
+    item_name: document.getElementById("stockItemName").value.trim(),
+    site_or_group: document.getElementById("stockSite").value.trim() || (activeProfile ? activeProfile.default_entity : "General"),
+    unit: document.getElementById("stockUnit").value.trim() || "bags",
+    quantity_in: parseFloat(document.getElementById("stockQtyIn").value) || 0,
+    quantity_used: 0,
+    low_threshold: parseFloat(document.getElementById("stockLowThreshold").value) || 10,
+  };
+  await fetch(`${API_BASE}/api/stock`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  addStockForm.reset();
+  document.getElementById("stockUnit").value = "bags";
+  document.getElementById("stockLowThreshold").value = "10";
+  addStockForm.classList.add("hidden");
+  showToast(`Added ${payload.item_name} to stock!`);
+  await Promise.all([loadStock(), loadInsights()]);
+});
+
+// --- Multi-Profession Mode Switcher ---
+function renderModeTabs() {
+  if (!allProfiles.length) return;
+  modeTabs.innerHTML = allProfiles
+    .map(
+      (p) => `<button class="mode-tab ${p.id === activeProfileId ? "active" : ""}" data-profile="${escapeHtml(p.id)}" type="button">${escapeHtml(p.icon || "✨")} ${escapeHtml(p.short_label)}</button>`
+    )
+    .join("");
+  modeTabs.querySelectorAll(".mode-tab").forEach((btn) => {
+    btn.addEventListener("click", () => switchProfile(btn.dataset.profile));
+  });
+}
+
+function populateCategorySelects(categories) {
+  const html = categories.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  document.getElementById("txCategory").innerHTML = html;
+  document.getElementById("editCategory").innerHTML = html;
+}
+
+function applyProfileToUI(profile) {
+  if (!profile) return;
+  activeProfile = profile;
+  activeProfileId = profile.id;
+  localStorage.setItem("rm_profile", activeProfileId);
+
+  document.body.dataset.accent = profile.accent || "green";
+  document.getElementById("brandName").textContent = profile.brand_name;
+  document.getElementById("brandSubtitle").textContent = profile.subtitle_te;
+  document.getElementById("printTitle").textContent = `${profile.brand_name} — Financial Passbook (ఖాతా పుస్తకం)`;
+  document.getElementById("exportCsvLink").setAttribute("href", `/api/export/csv?profile=${encodeURIComponent(profile.id)}`);
+
+  chatInput.placeholder = profile.placeholder;
+  document.getElementById("billModalTitle").textContent = profile.bill_title || "AI Bill Scanner";
+  document.getElementById("stockTitle").textContent = profile.stock_title || "Material Stock";
+  document.getElementById("stockSubtitle").textContent = profile.stock_subtitle || "Track quantities";
+
+  document.getElementById("kpiSalesLabel").textContent = profile.income_label;
+  document.getElementById("kpiSalesTe").textContent = `(${profile.income_label_te})`;
+  document.getElementById("kpiSalesSub").textContent = profile.income_sub;
+
+  document.getElementById("kpiExpensesLabel").textContent = profile.expense_label;
+  document.getElementById("kpiExpensesTe").textContent = `(${profile.expense_label_te})`;
+  document.getElementById("kpiExpensesSub").textContent = profile.expense_sub;
+
+  document.getElementById("kpiProfitLabel").textContent = profile.net_label;
+  document.getElementById("kpiLossesLabel").textContent = profile.loss_label;
+  document.getElementById("kpiLossesTe").textContent = `(${profile.loss_label_te})`;
+  document.getElementById("kpiLossCount").textContent = profile.loss_sub;
+
+  document.getElementById("txEntityLabel").textContent = profile.entity_label;
+  document.getElementById("txCrop").placeholder = profile.entity_placeholder;
+  document.getElementById("txCrop").value = profile.default_entity;
+  document.getElementById("entitySummaryTitle").textContent = `${profile.entity_label}-Wise Summary`;
+  document.getElementById("ledgerEntityCol").textContent = profile.entity_label;
+
+  populateCategorySelects(profile.categories || ["General"]);
+  renderQuickChips();
+  renderModeTabs();
+
+  if (profile.weather_mode === "compact") {
+    weatherCard.classList.add("hidden");
+  } else {
+    weatherCard.classList.remove("hidden");
+  }
+}
+
+async function switchProfile(profileId) {
+  const target = allProfiles.find((p) => p.id === profileId) || allProfiles[0];
+  if (!target) return;
+  currentFilter = "";
+  currentSearch = "";
+  searchInput.value = "";
+  document.querySelectorAll(".filter-btn").forEach((b) => b.classList.toggle("active", b.dataset.filter === ""));
+  applyProfileToUI(target);
+  await Promise.all([
+    refreshDashboard(),
+    loadChatHistory(),
+    target.weather_mode !== "compact" ? loadWeather() : Promise.resolve(),
+  ]);
+  showToast(`Switched to ${target.icon} ${target.brand_name}`);
+}
+
+async function loadProfiles() {
+  try {
+    const res = await fetch(`${API_BASE}/api/profiles`);
+    const data = await res.json();
+    allProfiles = data.profiles || [];
+    const initial = allProfiles.find((p) => p.id === activeProfileId) || allProfiles[0];
+    if (initial) applyProfileToUI(initial);
+  } catch (_) {
+    // Fallback
+  }
+}
+
+addCustomModeBtn.addEventListener("click", () => customModeModal.classList.remove("hidden"));
+closeCustomModeModal.addEventListener("click", () => customModeModal.classList.add("hidden"));
+cancelCustomModeBtn.addEventListener("click", () => customModeModal.classList.add("hidden"));
+
+customModeForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const payload = {
+    brand_name: document.getElementById("cmBrandName").value.trim(),
+    entity_label: document.getElementById("cmEntityLabel").value.trim(),
+    income_label: document.getElementById("cmIncomeLabel").value.trim(),
+    loss_label: document.getElementById("cmLossLabel").value.trim(),
+    categories: document.getElementById("cmCategories").value.trim(),
+  };
+  try {
+    const res = await fetch(`${API_BASE}/api/profiles/custom`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error("Could not create mode.");
+    const created = await res.json();
+    customModeModal.classList.add("hidden");
+    customModeForm.reset();
+    await loadProfiles();
+    await switchProfile(created.id);
+  } catch (err) {
+    showToast(err.message, { type: "error" });
+  }
+});
+
 // --- WhatsApp Share Summary ---
 shareBtn.addEventListener("click", async () => {
   if (!latestSummary) await loadSummary();
   const s = latestSummary || {};
+  const p = activeProfile || {};
   const text = [
-    "🌾 *RythuMitra AI — Farm Summary*",
-    `• Sales Revenue: ${formatINR(s.total_sales)}`,
-    `• Total Expenses: ${formatINR(s.total_expenses)}`,
-    `• Est. Net Result: ${formatINR(s.net_profit)} _(estimate only)_`,
-    `• Crop Losses (separate): ${formatINR(s.total_losses)}`,
+    `${p.icon || "🌾"} *${p.brand_name || "RythuMitra AI"} — Summary*`,
+    `• ${p.income_label || "Sales"}: ${formatINR(s.total_sales)}`,
+    `• ${p.expense_label || "Expenses"}: ${formatINR(s.total_expenses)}`,
+    `• ${p.net_label || "Est. Net Result"}: ${formatINR(s.net_profit)} _(estimate only)_`,
+    `• ${p.loss_label || "Losses"} (separate): ${formatINR(s.total_losses)}`,
     "",
-    `మొత్తం అమ్మకాలు: ${formatINR(s.total_sales)} | ఖర్చులు: ${formatINR(s.total_expenses)}`,
-    `అంచనా నికర ఆదాయం: ${formatINR(s.net_profit)} (పంట నష్టం విడిగా)`,
+    `మొత్తం ${p.income_label_te || "అమ్మకాలు"}: ${formatINR(s.total_sales)} | ఖర్చులు: ${formatINR(s.total_expenses)}`,
+    `అంచనా నికర ఆదాయం: ${formatINR(s.net_profit)} (${p.loss_label_te || "నష్టం"} విడిగా)`,
   ].join("\n");
 
   try {
@@ -1272,13 +1557,15 @@ chatForm.addEventListener("submit", (e) => {
 });
 
 clearChatBtn.addEventListener("click", async () => {
-  await fetch(`${API_BASE}/api/chat-history/clear`, { method: "POST" });
+  await fetch(`${API_BASE}/api/chat-history/clear?profile=${encodeURIComponent(activeProfileId)}`, { method: "POST" });
+  const wTe = (activeProfile && activeProfile.welcome_te) || "నమస్కారం! కొత్త సంభాషణ ప్రారంభించబడింది.";
+  const wTen = (activeProfile && activeProfile.welcome_ten) || "Namaskaram! Fresh conversation started.";
   chatFeed.innerHTML = `
     <div class="chat-msg bot welcome-msg">
-      <div class="msg-avatar">RM</div>
+      <div class="msg-avatar">${activeProfile && activeProfile.icon ? escapeHtml(activeProfile.icon) : "RM"}</div>
       <div class="msg-body">
-        <p class="msg-te telugu">నమస్కారం! కొత్త సంభాషణ ప్రారంభించబడింది. మీ పంట ఖర్చులు లేదా అమ్మకాలు చెప్పండి.</p>
-        <p class="msg-ten">Namaskaram! Fresh conversation started. Tell me an expense, sale, or loss.</p>
+        <p class="msg-te telugu">${escapeHtml(wTe)}</p>
+        <p class="msg-ten">${escapeHtml(wTen)}</p>
       </div>
     </div>`;
   showToast("Chat history cleared");
@@ -1286,10 +1573,12 @@ clearChatBtn.addEventListener("click", async () => {
 
 manualForm.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const defaultEntity = (activeProfile && activeProfile.default_entity) || "General";
   const payload = {
+    profile_id: activeProfileId,
     tx_type: document.getElementById("txType").value,
     amount: parseFloat(document.getElementById("txAmount").value),
-    crop: document.getElementById("txCrop").value.trim() || "General",
+    crop: document.getElementById("txCrop").value.trim() || defaultEntity,
     category: document.getElementById("txCategory").value,
     description: document.getElementById("txDesc").value.trim(),
     language: prefs.language,
@@ -1300,13 +1589,13 @@ manualForm.addEventListener("submit", async (e) => {
     body: JSON.stringify(payload),
   });
   manualForm.reset();
-  document.getElementById("txCrop").value = "Paddy";
+  document.getElementById("txCrop").value = defaultEntity;
   showToast(`Saved ${payload.tx_type}: ${formatINR(payload.amount)} (${payload.crop})`);
   await refreshDashboard();
 });
 
 seedBtn.addEventListener("click", async () => {
-  const res = await fetch(`${API_BASE}/api/seed-demo`, { method: "POST" });
+  const res = await fetch(`${API_BASE}/api/seed-demo?profile=${encodeURIComponent(activeProfileId)}`, { method: "POST" });
   const data = await res.json();
   showToast(data.message || "Demo data loaded!");
   await refreshDashboard();
@@ -1339,6 +1628,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     closeBillModalFn();
     closeEditModalFn();
+    customModeModal.classList.add("hidden");
     voicePopover.classList.add("hidden");
   }
 });
@@ -1435,6 +1725,7 @@ function renderWeather(data) {
 async function loadWeather({ city = null, lat = null, lon = null, save = false } = {}) {
   try {
     const params = new URLSearchParams();
+    params.set("profile", activeProfileId);
     if (city) {
       params.set("city", city);
     } else if (lat !== null && lon !== null) {
@@ -1509,7 +1800,13 @@ weatherSpeakBtn.addEventListener("click", () => {
 });
 
 // --- Boot ---
-applyPrefsToUI();
-refreshDashboard();
-loadChatHistory();
-loadWeather();
+async function boot() {
+  applyPrefsToUI();
+  await loadProfiles();
+  await Promise.all([
+    refreshDashboard(),
+    loadChatHistory(),
+    (!activeProfile || activeProfile.weather_mode !== "compact") ? loadWeather() : Promise.resolve(),
+  ]);
+}
+boot();
