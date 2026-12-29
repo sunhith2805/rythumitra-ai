@@ -3,6 +3,7 @@ import csv
 import io
 from typing import Dict, List
 from sqlmodel import Session, select
+
 try:
     from backend.models import Transaction
     from backend.schemas import CropSummary, DashboardSummary
@@ -57,7 +58,10 @@ def compute_dashboard_summary(session: Session) -> DashboardSummary:
         total_losses=round(total_losses, 2),
         net_profit=round(net_profit, 2),
         transaction_count=len(transactions),
-        expense_by_category={k: round(v, 2) for k, v in sorted(expense_by_category.items(), key=lambda x: -x[1])},
+        expense_by_category={
+            k: round(v, 2)
+            for k, v in sorted(expense_by_category.items(), key=lambda x: -x[1])
+        },
         crop_breakdown=crop_breakdown,
     )
 
@@ -73,18 +77,24 @@ def format_summary_for_ai(summary: DashboardSummary) -> str:
 
 
 def export_transactions_csv(session: Session) -> str:
-    transactions = session.exec(select(Transaction).order_by(Transaction.created_at.desc())).all()
+    transactions = session.exec(
+        select(Transaction).order_by(Transaction.created_at.desc())
+    ).all()
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["ID", "Date (UTC)", "Type", "Crop", "Category", "Amount (INR)", "Description"])
+    writer.writerow(
+        ["ID", "Date (UTC)", "Type", "Crop", "Category", "Amount (INR)", "Description"]
+    )
     for tx in transactions:
-        writer.writerow([
-            tx.id,
-            tx.created_at.strftime("%Y-%m-%d %H:%M"),
-            tx.tx_type,
-            tx.crop,
-            tx.category,
-            tx.amount,
-            tx.description,
-        ])
+        writer.writerow(
+            [
+                tx.id,
+                tx.created_at.strftime("%Y-%m-%d %H:%M"),
+                tx.tx_type,
+                tx.crop,
+                tx.category,
+                tx.amount,
+                tx.description,
+            ]
+        )
     return output.getvalue()

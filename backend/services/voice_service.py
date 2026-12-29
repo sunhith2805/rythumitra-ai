@@ -5,9 +5,9 @@ from typing import Optional
 import httpx
 
 try:
-    from backend.voice import speech_to_text, text_to_speech
+    from backend.voice import DEFAULT_TTS_VOICE, speech_to_text, text_to_speech
 except ImportError:
-    from voice import speech_to_text, text_to_speech
+    from voice import DEFAULT_TTS_VOICE, speech_to_text, text_to_speech
 
 _DEEPGRAM_PLACEHOLDERS = {
     "",
@@ -70,10 +70,15 @@ async def transcribe_audio(
     return None
 
 
-async def synthesize_speech(text: str, language: str = "telugu") -> Optional[str]:
+async def synthesize_speech(
+    text: str,
+    language: str = "telugu",
+    voice: str = DEFAULT_TTS_VOICE,
+    speed: float = 1.0,
+) -> Optional[str]:
     """
     Generate base64 audio for assistant replies:
-    - For Telugu, prioritizes Member 1's Deepgram Flux Telugu TTS (flux-pavan-te, MP3).
+    - For Telugu, prioritizes Member 1's Deepgram Flux Telugu TTS (MP3).
     - Falls back to Sarvam Bulbul TTS (WAV) if SARVAM_API_KEY is configured.
     - Returns None when unconfigured (frontend falls back to browser speechSynthesis).
     """
@@ -88,8 +93,8 @@ async def synthesize_speech(text: str, language: str = "telugu") -> Optional[str
             mp3_bytes = await asyncio.to_thread(
                 text_to_speech,
                 clean_text,
-                "flux-pavan-te",
-                1.0,
+                voice or DEFAULT_TTS_VOICE,
+                speed,
             )
             if mp3_bytes:
                 return base64.b64encode(mp3_bytes).decode("ascii")
