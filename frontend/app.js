@@ -8,6 +8,11 @@ let currentSearch = "";
 let latestSummary = null;
 let lastTransactions = [];
 let activeAudio = null;
+let activeAudioUrl = null;
+let activeSourceNode = null;
+let playbackCtx = null;
+const sharedAudio = new Audio();
+sharedAudio.preload = "auto";
 let expenseChartInstance = null;
 let cropChartInstance = null;
 let mediaRecorder = null;
@@ -95,6 +100,11 @@ const customModeModal = document.getElementById("customModeModal");
 const customModeForm = document.getElementById("customModeForm");
 const closeCustomModeModal = document.getElementById("closeCustomModeModal");
 const cancelCustomModeBtn = document.getElementById("cancelCustomModeBtn");
+const cmVoiceFillBtn = document.getElementById("cmVoiceFillBtn");
+const cmVoiceFillLabel = document.getElementById("cmVoiceFillLabel");
+const cmVoiceStatus = document.getElementById("cmVoiceStatus");
+const cmPromptInput = document.getElementById("cmPromptInput");
+const cmTextFillBtn = document.getElementById("cmTextFillBtn");
 const stockSection = document.getElementById("stockSection");
 const toggleAddStockBtn = document.getElementById("toggleAddStockBtn");
 const addStockForm = document.getElementById("addStockForm");
@@ -239,11 +249,44 @@ function resetWaveformBars() {
   });
 }
 
-// --- Audio Playback (Auto-detect WAV vs Deepgram Flux MP3) ---
+// --- Bulletproof Audio Playback (Blob URL + Web Audio Fallback + Autoplay Unlock) ---
+function unlockAudioPlayback() {
+  try {
+    if (!playbackCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) playbackCtx = new AC();
+    }
+    if (playbackCtx && playbackCtx.state === "suspended") {
+      playbackCtx.resume().catch(() => {});
+    }
+  } catch (_) {
+    // Optional Web Audio unlock
+  }
+}
+
+function base64ToUint8Array(base64) {
+  const clean = base64.includes(",") ? base64.split(",")[1] : base64;
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
 function stopSpeaking() {
   if (activeAudio) {
     activeAudio.pause();
+    activeAudio.removeAttribute("src");
     activeAudio = null;
+  }
+  if (activeAudioUrl) {
+    URL.revokeObjectURL(activeAudioUrl);
+    activeAudioUrl = null;
+  }
+  if (activeSourceNode) {
+    try { activeSourceNode.stop(); } catch (_) {}
+    activeSourceNode = null;
   }
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
@@ -251,35 +294,95 @@ function stopSpeaking() {
   if (!isRecording) setOrbState("ready");
 }
 
+async function playViaWebAudio(bytes) {
+  unlockAudioPlayback();
+  if (!playbackCtx) return false;
+  try {
+    if (playbackCtx.state === "suspended") await playbackCtx.resume();
+    const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const decoded = await playbackCtx.decodeAudioData(copy);
+    const src = playbackCtx.createBufferSource();
+    src.buffer = decoded;
+    src.connect(playbackCtx.destination);
+    activeSourceNode = src;
+    setOrbState("speaking");
+    src.onended = () => {
+      if (activeSourceNode === src) {
+        activeSourceNode = null;
+        if (!isRecording) setOrbState("ready");
+      }
+    };
+    src.start(0);
+    return true;
+  } catch (err) {
+    console.warn("[RythuMitra Audio] Web Audio decode failed:", err);
+    return false;
+  }
+}
+
 function speakText(text, language, audioBase64 = null, forcePlay = false) {
   if (!prefs.autoSpeak && !forcePlay) return;
   stopSpeaking();
 
   if (audioBase64) {
-    const mime = audioBase64.startsWith("UklGR") ? "audio/wav" : "audio/mpeg";
-    const audio = new Audio(`data:${mime};base64,` + audioBase64);
-    activeAudio = audio;
-    setOrbState("speaking");
-    audio.onended = () => {
-      if (activeAudio === audio) {
+    let bytes;
+    try {
+      bytes = base64ToUint8Array(audioBase64);
+    } catch (err) {
+      console.warn("[RythuMitra Audio] Invalid base64 audio:", err);
+      bytes = null;
+    }
+
+    if (bytes && bytes.length > 0) {
+      const mime = audioBase64.startsWith("UklGR") ? "audio/wav" : "audio/mpeg";
+      const blob = new Blob([bytes], { type: mime });
+      const url = URL.createObjectURL(blob);
+      activeAudioUrl = url;
+      activeAudio = sharedAudio;
+      sharedAudio.src = url;
+      sharedAudio.currentTime = 0;
+      setOrbState("speaking");
+
+      sharedAudio.onended = () => {
+        if (activeAudio === sharedAudio) {
+          if (activeAudioUrl) { URL.revokeObjectURL(activeAudioUrl); activeAudioUrl = null; }
+          activeAudio = null;
+          if (!isRecording) setOrbState("ready");
+        }
+      };
+
+      sharedAudio.onerror = async () => {
+        console.warn("[RythuMitra Audio] HTMLAudio failed, trying Web Audio fallback...");
+        if (activeAudioUrl) { URL.revokeObjectURL(activeAudioUrl); activeAudioUrl = null; }
         activeAudio = null;
-        if (!isRecording) setOrbState("ready");
+        const ok = await playViaWebAudio(bytes);
+        if (!ok) {
+          if (!isRecording) setOrbState("ready");
+          showToast("Audio couldn't play in this browser tab — try Replay Voice or open in Chrome/Edge.", { type: "error" });
+        }
+      };
+
+      const playPromise = sharedAudio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(async (err) => {
+          console.warn("[RythuMitra Audio] play() rejected:", err);
+          if (activeAudioUrl) { URL.revokeObjectURL(activeAudioUrl); activeAudioUrl = null; }
+          activeAudio = null;
+          const ok = await playViaWebAudio(bytes);
+          if (!ok) {
+            if (!isRecording) setOrbState("ready");
+            showToast("Voice ready — tap 'Replay Voice' to play audio.", { duration: 5000 });
+          }
+        });
       }
-    };
-    audio.onerror = () => {
-      if (activeAudio === audio) {
-        activeAudio = null;
-        if (!isRecording) setOrbState("ready");
-      }
-    };
-    audio.play().catch(() => {
-      activeAudio = null;
-      if (!isRecording) setOrbState("ready");
-    });
-    return;
+      return;
+    }
   }
 
-  if (!("speechSynthesis" in window) || !text) return;
+  if (!("speechSynthesis" in window) || !text) {
+    if (!isRecording) setOrbState("ready");
+    return;
+  }
   const utter = new SpeechSynthesisUtterance(text);
   utter.lang = language === "telugu" ? "te-IN" : "en-IN";
   utter.rate = prefs.speed || 1.0;
@@ -431,6 +534,7 @@ function appendBotBubble(data, originalText = "") {
 }
 
 async function fetchAndPlayTTS(data, { forcePlay = false } = {}) {
+  if (forcePlay) unlockAudioPlayback();
   const language = prefs.language;
   const speakStr =
     prefs.speakTelugu || language === "telugu"
@@ -455,7 +559,12 @@ async function fetchAndPlayTTS(data, { forcePlay = false } = {}) {
         speed: prefs.speed,
       }),
     });
-    if (!res.ok) return;
+    if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    console.warn("[RythuMitra Audio] /api/tts failed:", res.status, errText);
+    speakText(speakStr, speakLang, null, forcePlay);
+    return;
+  }
     const ttsData = await res.json();
     if (ttsData.audio_base64) {
       data.audio_base64 = ttsData.audio_base64; // cache on bubble for instant replay
@@ -470,6 +579,7 @@ async function fetchAndPlayTTS(data, { forcePlay = false } = {}) {
 
 // --- Assistant API (Instant Text + Non-Blocking Parallel Voice) ---
 async function sendToAssistant(text, { sourceLabel = "Typed", confirmed = false, skipUserBubble = false } = {}) {
+  unlockAudioPlayback();
   const language = prefs.language;
   if (!skipUserBubble) appendUserBubble(text, sourceLabel);
   setOrbState("thinking");
@@ -649,6 +759,7 @@ function startBrowserSpeechFallback() {
 }
 
 async function toggleMicRecording() {
+  unlockAudioPlayback();
   stopSpeaking();
 
   if (isRecording) {
@@ -1439,6 +1550,160 @@ async function loadProfiles() {
 addCustomModeBtn.addEventListener("click", () => customModeModal.classList.remove("hidden"));
 closeCustomModeModal.addEventListener("click", () => customModeModal.classList.add("hidden"));
 cancelCustomModeBtn.addEventListener("click", () => customModeModal.classList.add("hidden"));
+
+addCustomModeBtn.addEventListener("click", () => {
+  setCmVoiceState("ready");
+  customModeModal.classList.remove("hidden");
+});
+closeCustomModeModal.addEventListener("click", () => customModeModal.classList.add("hidden"));
+cancelCustomModeBtn.addEventListener("click", () => customModeModal.classList.add("hidden"));
+
+// --- AI Voice & Text Auto-Fill for Custom Business Form ---
+let cmRecorder = null;
+let cmStream = null;
+let cmChunks = [];
+let cmRecording = false;
+
+function setCmVoiceState(state, statusText = "") {
+  cmVoiceFillBtn.classList.remove("listening", "thinking");
+  if (state === "listening") {
+    cmVoiceFillBtn.classList.add("listening");
+    cmVoiceFillLabel.textContent = "Tap to Stop";
+    cmVoiceStatus.textContent = statusText || "Listening... describe your business!";
+  } else if (state === "thinking") {
+    cmVoiceFillBtn.classList.add("thinking");
+    cmVoiceFillLabel.textContent = "Filling Form...";
+    cmVoiceStatus.textContent = statusText || "AI is filling the fields...";
+  } else {
+    cmVoiceFillLabel.textContent = "Speak to Fill Form";
+    cmVoiceStatus.textContent = statusText || 'e.g. "I run a dairy farm tracking sheds, feed, medicine, milk sales"';
+  }
+}
+
+function applyAiFieldsToCustomForm(fields, transcript = "") {
+  const mapping = [
+    ["cmBrandName", fields.brand_name],
+    ["cmEntityLabel", fields.entity_label],
+    ["cmIncomeLabel", fields.income_label],
+    ["cmLossLabel", fields.loss_label],
+    ["cmCategories", fields.categories],
+  ];
+  mapping.forEach(([id, val]) => {
+    const el = document.getElementById(id);
+    if (!el || !val) return;
+    el.value = val;
+    el.classList.add("ai-filled");
+    setTimeout(() => el.classList.remove("ai-filled"), 1600);
+  });
+  if (transcript) cmPromptInput.value = transcript;
+  const msg = prefs.language === "telugu" ? fields.reply_telugu : fields.reply_tenglish;
+  setCmVoiceState("ready", msg || "Form filled! Review and click Create & Switch.");
+  fetchAndPlayTTS({ reply_telugu: fields.reply_telugu, reply_tenglish: fields.reply_tenglish, reply_text: msg });
+}
+
+async function fillCustomFormFromText(text) {
+  const clean = (text || "").trim();
+  if (!clean) {
+    showToast("Type or speak your business description first.", { type: "error" });
+    return;
+  }
+  unlockAudioPlayback();
+  setCmVoiceState("thinking", "Gemini is filling the form...");
+  try {
+    const res = await fetch(`${API_BASE}/api/profiles/custom/parse-text`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean, language: prefs.language }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || "Could not fill form.");
+    }
+    const data = await res.json();
+    applyAiFieldsToCustomForm(data.fields, data.transcript);
+  } catch (err) {
+    setCmVoiceState("ready", err.message);
+    showToast(err.message, { type: "error" });
+  }
+}
+
+cmTextFillBtn.addEventListener("click", () => fillCustomFormFromText(cmPromptInput.value));
+
+cmVoiceFillBtn.addEventListener("click", async () => {
+  unlockAudioPlayback();
+  stopSpeaking();
+
+  if (cmRecording) {
+    cmRecording = false;
+    if (cmRecorder && cmRecorder.state !== "inactive") cmRecorder.stop();
+    return;
+  }
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+    if (!SpeechRecognition) {
+      showToast("Mic unavailable — type your business description and click Auto-Fill.", { type: "error" });
+      return;
+    }
+    const rec = new SpeechRecognition();
+    rec.lang = prefs.language === "telugu" ? "te-IN" : "en-IN";
+    rec.onstart = () => setCmVoiceState("listening", "Listening (browser mic)...");
+    rec.onresult = (ev) => fillCustomFormFromText(ev.results[0][0].transcript);
+    rec.onerror = () => setCmVoiceState("ready", "Mic error — try typing below.");
+    rec.start();
+    return;
+  }
+
+  try {
+    cmStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : MediaRecorder.isTypeSupported("audio/webm")
+      ? "audio/webm"
+      : "";
+    cmChunks = [];
+    cmRecorder = new MediaRecorder(
+      cmStream,
+      mimeType ? { mimeType, audioBitsPerSecond: 32000 } : { audioBitsPerSecond: 32000 }
+    );
+    cmRecorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) cmChunks.push(e.data);
+    };
+    cmRecorder.onstop = async () => {
+      const blob = new Blob(cmChunks, { type: cmRecorder.mimeType || "audio/webm" });
+      if (cmStream) {
+        cmStream.getTracks().forEach((t) => t.stop());
+        cmStream = null;
+      }
+      if (blob.size < 400) {
+        setCmVoiceState("ready", "Too short — tap and speak again.");
+        return;
+      }
+      setCmVoiceState("thinking", "Transcribing & filling form...");
+      try {
+        const fd = new FormData();
+        fd.append("audio", blob, "custom_mode.webm");
+        fd.append("language", prefs.language);
+        const res = await fetch(`${API_BASE}/api/profiles/custom/parse-voice`, { method: "POST", body: fd });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || "Could not process voice.");
+        }
+        const data = await res.json();
+        applyAiFieldsToCustomForm(data.fields, data.transcript);
+      } catch (err) {
+        setCmVoiceState("ready", err.message);
+        showToast(err.message, { type: "error" });
+      }
+    };
+    cmRecording = true;
+    cmRecorder.start();
+    setCmVoiceState("listening");
+  } catch (_) {
+    setCmVoiceState("ready", "Mic denied — type below & click Auto-Fill.");
+  }
+});
 
 customModeForm.addEventListener("submit", async (e) => {
   e.preventDefault();
