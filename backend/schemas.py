@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -11,6 +11,18 @@ class TransactionCreate(BaseModel):
     description: str = ""
     language: str = "tenglish"
     raw_input: str = ""
+
+
+class TransactionUpdate(BaseModel):
+    tx_type: Optional[str] = Field(default=None, pattern="^(expense|sale|loss)$")
+    amount: Optional[float] = Field(default=None, gt=0)
+    category: Optional[str] = None
+    crop: Optional[str] = None
+    description: Optional[str] = None
+
+
+class TransactionBatchCreate(BaseModel):
+    items: List[TransactionCreate] = Field(..., min_length=1)
 
 
 class TransactionRead(BaseModel):
@@ -28,14 +40,43 @@ class TransactionRead(BaseModel):
 class AssistantRequest(BaseModel):
     text: str = Field(..., min_length=1)
     language: str = "tenglish"  # "telugu", "tenglish", "english"
+    voice: str = "flux-pavan-te"
+    speed: float = Field(default=1.0, ge=0.5, le=1.5)
+    speak_telugu: bool = True
+    confirmed: bool = False
+    include_audio: bool = True
+    weather_city: Optional[str] = None
+    weather_lat: Optional[float] = None
+    weather_lon: Optional[float] = None
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    language: str = "telugu"
+    voice: str = "flux-pavan-te"
+    speed: float = Field(default=1.0, ge=0.5, le=1.5)
 
 
 class AssistantResponse(BaseModel):
     intent: str
     reply_text: str
+    reply_telugu: str = ""
+    reply_tenglish: str = ""
     language: str
     saved_transaction: Optional[TransactionRead] = None
     audio_base64: Optional[str] = None
+    extracted_data: Optional[Dict[str, Any]] = None
+    needs_confirmation: bool = False
+    pending_transaction: Optional[Dict[str, Any]] = None
+
+
+class ChatLogRead(BaseModel):
+    id: int
+    user_message: str
+    assistant_reply: str
+    language: str
+    detected_intent: str
+    created_at: datetime
 
 
 class CropSummary(BaseModel):
