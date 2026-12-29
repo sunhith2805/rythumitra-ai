@@ -1,7 +1,7 @@
 {
-  "name": "RythuMitra AI — Farm Finance Assistant",
+  "name": "RythuMitra AI — Voice-First Business & Farm Suite",
   "short_name": "RythuMitra",
-  "description": "Telugu, Tenglish & English voice-first farm budget, crop sale, expense & loss assistant.",
+  "description": "Telugu, Tenglish & English voice-first finance, stock & weather assistant for farmers, builders, shopkeepers & custom businesses.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f3f8f4",
