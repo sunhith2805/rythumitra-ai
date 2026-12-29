@@ -7,8 +7,11 @@ from typing import Any, Dict, Optional
 try:
     from backend.ai_agent import format_summary_reply, understand_farmer_message
 except ImportError:
-    format_summary_reply = None
-    understand_farmer_message = None
+    try:
+        from ai_agent import format_summary_reply, understand_farmer_message
+    except ImportError:
+        format_summary_reply = None
+        understand_farmer_message = None
 
 _GEMINI_PLACEHOLDERS = {
     "",

@@ -3,8 +3,12 @@ import csv
 import io
 from typing import Dict, List
 from sqlmodel import Session, select
-from backend.models import Transaction
-from backend.schemas import CropSummary, DashboardSummary
+try:
+    from backend.models import Transaction
+    from backend.schemas import CropSummary, DashboardSummary
+except ImportError:
+    from models import Transaction
+    from schemas import CropSummary, DashboardSummary
 
 
 def compute_dashboard_summary(session: Session) -> DashboardSummary:

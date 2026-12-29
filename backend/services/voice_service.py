@@ -4,7 +4,10 @@ import os
 from typing import Optional
 import httpx
 
-from backend.voice import speech_to_text, text_to_speech
+try:
+    from backend.voice import speech_to_text, text_to_speech
+except ImportError:
+    from voice import speech_to_text, text_to_speech
 
 _DEEPGRAM_PLACEHOLDERS = {
     "",
