@@ -669,12 +669,17 @@ _SOWING_KEYWORDS = (
     "sow", "sowing", "plant", "planting", "grow", "growing", "cultivate",
     "cultivation", "adding", "add crop", "add corn", "add paddy", "add maize",
     "add cotton", "add chilli", "seed now", "seeds now", "good time to",
+    "good for", "best for", "best time", "suitable", "favorable", "weather for",
     "ok to", "ok for", "okay to", "okay for", "can i grow", "can i sow",
     "can i plant", "can i add", "should i grow", "should i sow", "should i plant",
-    "veyocha", "veyavacha", "veyyala", "veyadam", "naatavacha", "natavacha",
-    "naatala", "vesukovacha", "sagu", "panta vey",
-    "విత్తొచ్చా", "విత్తవచ్చా", "విత్తడం", "విత్తాలి", "నాటొచ్చా", "నాటవచ్చా",
-    "వేయొచ్చా", "వేయవచ్చా", "వేసుకోవచ్చా", "సాగు", "పండించొచ్చా", "పండించవచ్చా",
+    "veyocha", "veyavacha", "veyyala", "veyadam", "veyadaniki", "naatavacha",
+    "natavacha", "naatala", "naatadaniki", "natadaniki", "vittadaniki",
+    "vesukovacha", "veskovadaniki", "sagu", "panta vey", "pandinch",
+    "విత్తొచ్చా", "విత్తవచ్చా", "విత్తడం", "విత్తడానికి", "విత్తాలి",
+    "నాటొచ్చా", "నాటవచ్చా", "నాటడానికి", "వేయొచ్చా", "వేయవచ్చా",
+    "వేయడానికి", "వేసుకోవచ్చా", "వేసుకోవడానికి", "వేయాలని", "నాటాలని",
+    "సాగు", "పండించొచ్చా", "పండించవచ్చా", "పండించడానికి",
+    "అనుకూల", "మంచిదేనా", "బాగుంటుందా",
 )
 
 _CROP_NAMES = (
@@ -693,10 +698,55 @@ _BUILDER_WEATHER_WORDS = (
     "curing", "స్లాబ్", "కాంక్రీట్", "పెయింటింగ్", "ఇటుక పని", "ప్లాస్టరింగ్",
 )
 
+_DIRECT_WEATHER_WORDS = (
+    "weather", "rain", "rainfall", "forecast", "temperature", "humidity",
+    "storm", "thunderstorm", "cyclone", "cloudy", "sunny", "wind speed",
+    "windy", "heatwave", "climate", "vathavaranam", "vaathavaranam",
+    "varsham", "enda", "gaali", "వాతావరణం", "వాతావరణ", "వర్షం", "వర్షాలు",
+    "ఉష్ణోగ్రత", "తుఫాను", "ఎండ", "తేమ", "గాలి",
+)
 
-def _is_weather_advisory_question(text: str, intent: str, amount, profile: dict) -> bool:
+_LOSS_EXCLUSION_WORDS = (
+    "loss", "damage", "damaged", "spoil", "spoiled", "ruin", "destroyed",
+    "nashtam", "నష్టం", "దెబ్బ", "పాడై",
+)
+
+_CITY_STOPWORDS = {
+    "the", "this", "that", "these", "those", "today", "tomorrow", "now", "tonight",
+    "my", "our", "your", "a", "an", "any", "all", "telugu", "english", "tenglish",
+    "hindi", "general", "stock", "detail", "advance", "fact", "case", "future",
+    "morning", "evening", "afternoon", "night", "winter", "summer", "monsoon",
+    "rain", "heat", "sun", "india", "corn", "maize", "paddy", "rice", "cotton",
+    "chilli", "mirchi", "crop", "crops", "farm", "field", "fields", "soil",
+    "site", "slab", "concrete", "painting", "brickwork", "adding", "add",
+    "sowing", "sow", "planting", "plant", "growing", "grow", "pouring", "pour",
+    "making", "doing", "starting", "working", "buying", "selling", "using",
+    "keeping", "putting", "good", "bad", "ok", "okay", "hot", "cold", "wet",
+    "dry", "wind", "weather", "forecast", "temperature", "humidity", "season",
+}
+
+
+def _extract_city_from_question(text: str) -> Optional[str]:
+    match = re.search(
+        r"\bin\s+([A-Za-z][A-Za-z\s]{1,35}?)(?:\s+(?:today|tomorrow|now|tonight|right now|this week|next week|for|to|weather|rain|forecast)|[?.!,]|$)",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return None
+    candidate = " ".join(match.group(1).strip().split())
+    words = [w.lower() for w in candidate.split()]
+    if not words or len(words) > 3:
+        return None
+    if any(w in _CITY_STOPWORDS for w in words):
+        return None
+    return candidate
+
+
+def _classify_weather_advisory(text: str, intent: str, amount, profile: dict) -> Optional[str]:
+    """Return 'sowing', 'builder', 'weather', or None."""
     if intent in ("log_expense", "log_sale", "log_loss") and amount is not None and float(amount) > 0:
-        return False
+        return None
     lower = (text or "").lower()
     raw = text or ""
 
@@ -704,24 +754,36 @@ def _is_weather_advisory_question(text: str, intent: str, amount, profile: dict)
         has_task = any(w in lower or w in raw for w in _BUILDER_WEATHER_WORDS)
         has_ask = any(
             k in lower or k in raw
-            for k in ("can i", "can we", "good", "ok", "okay", "should", "today", "tomorrow", "veyocha", "వేయొచ్చా", "వచ్చా", "అనుకూల")
+            for k in (
+                "can i", "can we", "good", "ok", "okay", "should", "today", "tomorrow",
+                "suitable", "favorable", "best", "safe", "possible", "will it", "rain",
+                "veyocha", "veyavacha", "veyadaniki", "cheyadaniki", "cheyyocha", "cheyavacha",
+                "వేయొచ్చా", "వేయవచ్చా", "వేయడానికి", "చేయడానికి", "చెయ్యొచ్చా",
+                "వచ్చా", "అనుకూల", "మంచిదేనా", "బాగుంటుందా",
+            )
         )
-        return has_task and has_ask
+        if has_task and has_ask:
+            return "builder"
 
-    if profile.get("weather_mode") != "farming":
-        return False
+    if profile.get("weather_mode") == "farming":
+        has_sowing_verb = any(k in lower or k in raw for k in _SOWING_KEYWORDS)
+        has_crop_name = any(c in lower or c in raw for c in _CROP_NAMES)
+        if has_sowing_verb and has_crop_name:
+            return "sowing"
+        explicit_sow = (
+            "can i sow", "can i plant", "good for sowing", "good for growing",
+            "ok to sow", "ok to plant", "sow today", "plant today",
+            "panta veyocha", "veyocha", "veyavacha", "naatavacha",
+            "విత్తొచ్చా", "విత్తవచ్చా", "నాటవచ్చా", "వేయొచ్చా", "వేయవచ్చా",
+        )
+        if any(p in lower or p in raw for p in explicit_sow):
+            return "sowing"
 
-    has_sowing_verb = any(k in lower or k in raw for k in _SOWING_KEYWORDS)
-    has_crop_name = any(c in lower or c in raw for c in _CROP_NAMES)
-    if has_sowing_verb and has_crop_name:
-        return True
-    explicit_sow = (
-        "can i sow", "can i plant", "good for sowing", "good for growing",
-        "ok to sow", "ok to plant", "sow today", "plant today",
-        "panta veyocha", "veyocha", "veyavacha", "naatavacha",
-        "విత్తొచ్చా", "విత్తవచ్చా", "నాటవచ్చా", "వేయొచ్చా", "వేయవచ్చా",
-    )
-    return any(p in lower or p in raw for p in explicit_sow)
+    if not any(w in lower or w in raw for w in _LOSS_EXCLUSION_WORDS):
+        if any(w in lower or w in raw for w in _DIRECT_WEATHER_WORDS):
+            return "weather"
+
+    return None
 
 
 # --- Member 2 PDF Endpoints (3-Table Strict Financial Rules) ---
@@ -1002,23 +1064,49 @@ async def assistant_chat(payload: AssistantRequest, session: Session = Depends(g
     reply_telugu = str(ai_result.get("reply_telugu") or reply_text)
     reply_tenglish = str(ai_result.get("reply_tenglish") or reply_text)
 
-    # Weather-grounded Gemini advisory ONLY when asking to sow/grow (Farmer) or concrete/paint (Builder)
-    if _is_weather_advisory_question(payload.text, intent, amount, active):
+    # Weather-grounded Gemini advisory for crop sowing (Farmer), site work (Builder),
+    # or direct live weather/rain/forecast questions (all modes — never hallucinates).
+    advisory_kind = _classify_weather_advisory(payload.text, intent, amount, active)
+    if advisory_kind:
         try:
             w_mode = "construction" if active.get("weather_mode") == "construction" else "farming"
-            weather = await asyncio.to_thread(
-                fetch_weather_advisory,
-                payload.weather_lat,
-                payload.weather_lon,
-                payload.weather_city,
-                w_mode,
-            )
+            mentioned_city = _extract_city_from_question(payload.text)
+            weather = None
+            if mentioned_city:
+                try:
+                    weather = await asyncio.to_thread(
+                        fetch_weather_advisory,
+                        None,
+                        None,
+                        mentioned_city,
+                        w_mode,
+                    )
+                except ValueError:
+                    weather = None
+            if weather is None:
+                try:
+                    weather = await asyncio.to_thread(
+                        fetch_weather_advisory,
+                        payload.weather_lat,
+                        payload.weather_lon,
+                        payload.weather_city,
+                        w_mode,
+                    )
+                except ValueError:
+                    weather = await asyncio.to_thread(
+                        fetch_weather_advisory,
+                        None,
+                        None,
+                        None,
+                        w_mode,
+                    )
             advisory = await answer_sowing_question(
                 text=payload.text,
                 language=payload.language,
                 weather_data=weather,
                 conversation_history=history,
                 profile=active,
+                advisory_kind=advisory_kind,
             )
             if advisory:
                 ai_result = advisory

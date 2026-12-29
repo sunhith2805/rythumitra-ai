@@ -295,8 +295,9 @@ async def answer_sowing_question(
     weather_data: Dict[str, Any],
     conversation_history: Optional[List[Dict[str, str]]] = None,
     profile: Optional[Dict[str, Any]] = None,
+    advisory_kind: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Ask Gemini whether the requested crop or construction task suits live weather."""
+    """Ask Gemini to answer a sowing, construction-weather, or live weather question."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if api_key in _GEMINI_PLACEHOLDERS or advise_crop_sowing_with_weather is None:
         return None
@@ -307,18 +308,23 @@ async def answer_sowing_question(
         weather_data,
         conversation_history,
         profile,
+        advisory_kind,
     )
     lang_norm = (language or "tenglish").strip().lower()
     reply_te = str(result.get("reply_telugu") or "").strip()
     reply_ten = str(result.get("reply_tenglish") or "").strip()
     reply_text = reply_te if lang_norm in ("telugu", "te") else reply_ten
 
+    intent_name = "weather_report" if advisory_kind == "weather" else "crop_advisory"
+    default_topic = "Weather" if advisory_kind == "weather" else "Crop"
+    default_desc = "Live weather answer" if advisory_kind == "weather" else "Sowing advice"
+
     return {
-        "intent": "crop_advisory",
+        "intent": intent_name,
         "amount": None,
         "category": "Advisory",
-        "crop": (result.get("data") or {}).get("crop_name") or "Crop",
-        "description": (result.get("data") or {}).get("description") or "Sowing advice",
+        "crop": (result.get("data") or {}).get("crop_name") or default_topic,
+        "description": (result.get("data") or {}).get("description") or default_desc,
         "reply_text": reply_text,
         "reply_telugu": reply_te,
         "reply_tenglish": reply_ten,

@@ -426,16 +426,20 @@ def advise_crop_sowing_with_weather(
     weather_data: Dict[str, Any],
     conversation_history: Optional[List[Dict[str, str]]] = None,
     profile: Optional[Dict[str, Any]] = None,
+    advisory_kind: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Send the user's weather-sensitive question (crop sowing for farmers OR
-    concrete/slab/brickwork/painting for builders) together with live Open-Meteo
-    weather data to Google Gemini.
+    Send the user's weather-sensitive question (crop sowing for farmers,
+    concrete/slab/brickwork/painting for builders, or direct weather/rain
+    questions) together with live Open-Meteo weather data to Google Gemini.
     """
     clean_text = (user_text or "").strip()
     client = _get_client()
     model_name = _get_model_name()
-    is_builder = bool(profile and profile.get("weather_mode") == "construction")
+    is_builder = advisory_kind == "builder" or (
+        advisory_kind is None and bool(profile and profile.get("weather_mode") == "construction")
+    )
+    is_general_weather = advisory_kind == "weather"
 
     loc = (weather_data or {}).get("location") or {}
     cur = (weather_data or {}).get("current") or {}
@@ -473,7 +477,25 @@ def advise_crop_sowing_with_weather(
             history_block = "Recent conversation:\n" + "\n".join(lines) + "\n\n"
 
     system_prompt = CROP_ADVISORY_PROMPT
-    if is_builder:
+    if is_general_weather:
+        brand = (profile or {}).get("brand_name") or "RythuMitra AI"
+        system_prompt = f"""
+You are {brand}, a helpful voice assistant answering a direct weather/rain/forecast question.
+You are given REAL live weather and a 5-day forecast from Open-Meteo for the user's location.
+Return ONLY valid JSON:
+{{
+  "crop_name": "Weather",
+  "suitability": "yes" | "caution" | "wait",
+  "reply_telugu": "Concise answer in natural Telugu script using the real live weather numbers (1-2 short sentences).",
+  "reply_tenglish": "Same concise answer in clear English/Tenglish using the real live weather numbers (1-2 short sentences)."
+}}
+RULES:
+1. Directly answer the user's weather/rain/forecast question using ONLY the provided live weather numbers (location, temperature, condition, rain probability, humidity, wind, or forecast day asked).
+2. Never invent weather conditions or guess numbers not in LIVE WEATHER DATA.
+3. Keep replies crisp for natural voice playback (under ~28 words each).
+4. Set suitability to "wait" if severe rain/storm/extreme heat, "caution" if moderate rain/high humidity/wind, else "yes".
+"""
+    elif is_builder:
         system_prompt = """
 You are BuildMitra AI, a practical construction advisor for Telugu/English builders and contractors.
 The builder is asking whether today's weather is good for concrete pouring/slab work, brickwork, plastering, painting, roofing, or curing.
