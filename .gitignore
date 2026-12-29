@@ -1,19 +1,40 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-.venv/
+# Never commit secret API keys or virtual environments
+.env
+backend/.env
+.env.*
+!.env.example
+!backend/.env.example
+
 venv/
+backend/venv/
+.venv/
 env/
 
-# Environment & Secrets
-.env
+# Python cache & compiled files
+__pycache__/
+*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
 
-# Database
+# SQLite database files
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
 *.sqlite3
 
-# OS & Editors
+# Generated audio & uploaded files
+*.mp3
+*.wav
+*.webm
+*.ogg
+*.m4a
+uploads/
+
+# OS & editor files
 .DS_Store
 Thumbs.db
 .vscode/
+.idea/

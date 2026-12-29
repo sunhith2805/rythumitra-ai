@@ -188,9 +188,13 @@ def _default_format_summary_reply(summary: dict) -> dict:
 
 async def process_farmer_intent(user_text: str, session: Session) -> dict:
     if HAS_MEMBER1_AI:
-        ai_result = understand_farmer_message(user_text)
-        if inspect.isawaitable(ai_result):
-            ai_result = await ai_result
+        try:
+            ai_result = understand_farmer_message(user_text)
+            if inspect.isawaitable(ai_result):
+                ai_result = await ai_result
+        except Exception:
+            # Gracefully fall back if GEMINI_API_KEY is missing/placeholder or API fails
+            ai_result = await _fallback_understand(user_text, session)
     else:
         ai_result = await _fallback_understand(user_text, session)
 
@@ -436,9 +440,21 @@ async def voice_upload(
 ):
     audio_bytes = await audio.read()
     if HAS_MEMBER1_VOICE:
-        transcript = speech_to_text(audio_bytes)
-        if inspect.isawaitable(transcript):
-            transcript = await transcript
+        try:
+            dg_lang = "te" if language in ("telugu", "te") else "en"
+            transcript = speech_to_text(
+                audio_bytes,
+                content_type=audio.content_type or "audio/webm",
+                language=dg_lang,
+            )
+            if inspect.isawaitable(transcript):
+                transcript = await transcript
+        except Exception:
+            transcript = await transcribe_audio(
+                audio_bytes=audio_bytes,
+                content_type=audio.content_type or "audio/webm",
+                language=language,
+            )
     else:
         transcript = await transcribe_audio(
             audio_bytes=audio_bytes,
