@@ -92,7 +92,11 @@ def _fallback_parse(text: str, language: str, summary_context: str = "") -> Dict
             break
 
     # Detect intent
-    summary_words = ["summary", "total", "balance", "profit", "entha", "lekka", "మొత్తం", "లాభం", "ఖర్చు ఎంత"]
+    summary_words = [
+        "summary", "total", "balance", "profit", "entha", "lekka", "quantity",
+        "how many", "items", "enni items", "enni", "unnecessary", "wasteful",
+        "instead", "overspent", "spent more", "మొత్తం", "లాభం", "ఖర్చు ఎంత", "వస్తువులు"
+    ]
     loss_words = ["loss", "nashtam", "damage", "flood", "rain", "varsham", "నష్టం", "దెబ్బతింది"]
     sale_words = ["sold", "sale", "ammanu", "ammina", "vachindi", "income", "mandi", "అమ్మాను", "ఆదాయం"]
     expense_words = ["spent", "expense", "bought", "paid", "pettanu", "kharchu", "konna", "ichanu", "ఖర్చు", "కొన్నాను", "ఇచ్చాను"]
