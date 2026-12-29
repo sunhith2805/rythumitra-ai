@@ -538,6 +538,81 @@ RULES:
     }
 
 
+CUSTOM_PROFILE_PROMPT = """
+You are RythuMitra AI helping a user set up a custom business tracker form from their voice/text description (in Telugu, Tenglish, or English).
+Extract clean, concise English form values for their business.
+Return ONLY valid JSON:
+{
+  "brand_name": "Short friendly name ending with AI if natural (e.g., DairyMitra AI, Tailor Shop AI, Catering AI)",
+  "entity_label": "Singular noun for what they track (e.g., Shed, Order, Event, Vehicle, Room, Branch)",
+  "income_label": "Short income label (e.g., Milk Sales, Stitching Payments, Booking Revenue)",
+  "loss_label": "Short separate wastage/loss label (e.g., Spoiled Milk, Damaged Fabric, Wasted Food)",
+  "categories": "4 to 7 comma-separated expense categories (e.g., Feed, Medicine, Electricity, Labor, Transport)",
+  "reply_telugu": "Very short confirmation in Telugu script (1 sentence).",
+  "reply_tenglish": "Very short confirmation in easy English/Tenglish (1 sentence)."
+}
+RULES:
+- Infer sensible standard categories for the described business if the user didn't list every single one.
+- Keep all field labels concise (1-3 words each) and clean Title Case.
+"""
+
+
+def parse_custom_profile_request(description_text: str) -> Dict[str, Any]:
+    """Parse a spoken/typed business description into Custom Business form fields."""
+    clean_text = (description_text or "").strip()
+    if not clean_text:
+        raise ValueError("Please describe your business first.")
+
+    client = _get_client()
+    model_name = _get_model_name()
+    config_kwargs: Dict[str, Any] = {
+        "system_instruction": CUSTOM_PROFILE_PROMPT,
+        "response_mime_type": "application/json",
+        "max_output_tokens": 260,
+    }
+    if hasattr(types, "ThinkingConfig") and hasattr(types, "ThinkingLevel"):
+        if "3.5" in model_name or "3." in model_name:
+            config_kwargs["thinking_config"] = types.ThinkingConfig(
+                thinking_level=types.ThinkingLevel.MINIMAL
+            )
+
+    response = client.models.generate_content(
+        model=model_name,
+        contents=clean_text,
+        config=types.GenerateContentConfig(**config_kwargs),
+    )
+
+    parsed = _extract_json(response.text or "") or {}
+    brand_name = str(parsed.get("brand_name") or "MyBusiness AI").strip()[:40]
+    entity_label = str(parsed.get("entity_label") or "Project").strip()[:24]
+    income_label = str(parsed.get("income_label") or "Sales").strip()[:24]
+    loss_label = str(parsed.get("loss_label") or "Wastage / Loss").strip()[:28]
+    raw_cats = parsed.get("categories")
+    if isinstance(raw_cats, list):
+        categories = ", ".join(str(c).strip() for c in raw_cats if str(c).strip())
+    else:
+        categories = str(raw_cats or "Materials, Labor, Transport, Utilities").strip()
+    if not categories:
+        categories = "Materials, Labor, Transport, Utilities"
+
+    reply_te = str(parsed.get("reply_telugu") or "").strip() or (
+        f"{brand_name} ఫారమ్ నింపాను. వివరాలు చూసి సేవ్ చేయండి."
+    )
+    reply_ten = str(parsed.get("reply_tenglish") or "").strip() or (
+        f"Filled the {brand_name} form! Review and click Create & Switch."
+    )
+
+    return {
+        "brand_name": brand_name,
+        "entity_label": entity_label,
+        "income_label": income_label,
+        "loss_label": loss_label,
+        "categories": categories,
+        "reply_telugu": reply_te,
+        "reply_tenglish": reply_ten,
+    }
+
+
 def extract_bill_items(
     image_bytes: bytes,
     mime_type: str = "image/jpeg",

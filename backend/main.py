@@ -97,6 +97,7 @@ try:
         extract_bill_items,
         format_summary_reply,
         generate_smart_insights,
+        parse_custom_profile_request,
         understand_farmer_message,
     )
     HAS_MEMBER1_AI = True
@@ -106,6 +107,7 @@ except ImportError:
             extract_bill_items,
             format_summary_reply,
             generate_smart_insights,
+            parse_custom_profile_request,
             understand_farmer_message,
         )
         HAS_MEMBER1_AI = True
@@ -113,6 +115,7 @@ except ImportError:
         extract_bill_items = None
         format_summary_reply = None
         generate_smart_insights = None
+        parse_custom_profile_request = None
         understand_farmer_message = None
         HAS_MEMBER1_AI = False
 
@@ -445,6 +448,49 @@ def delete_custom_profile(slug: str, session: Session = Depends(get_session)):
     session.delete(row)
     session.commit()
     return {"deleted": slug}
+
+
+class CustomProfileParseText(BaseModel):
+    text: str
+    language: str = "tenglish"
+
+
+@app.post("/api/profiles/custom/parse-text")
+async def parse_custom_profile_text(payload: CustomProfileParseText):
+    if not HAS_MEMBER1_AI or parse_custom_profile_request is None:
+        raise HTTPException(status_code=503, detail="AI form filler requires Gemini configuration.")
+    try:
+        fields = await asyncio.to_thread(parse_custom_profile_request, payload.text)
+        return {"transcript": payload.text, "fields": fields}
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    except Exception as err:
+        raise HTTPException(status_code=502, detail=f"Could not fill form: {err}")
+
+
+@app.post("/api/profiles/custom/parse-voice")
+async def parse_custom_profile_voice(
+    audio: UploadFile = File(...),
+    language: str = Form("tenglish"),
+):
+    if not HAS_MEMBER1_AI or parse_custom_profile_request is None:
+        raise HTTPException(status_code=503, detail="AI form filler requires Gemini configuration.")
+    audio_bytes = await audio.read()
+    transcript = await transcribe_audio(
+        audio_bytes=audio_bytes,
+        content_type=audio.content_type or "audio/webm",
+        language=language,
+    )
+    if not transcript:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not hear your business description clearly. Please speak again or type below.",
+        )
+    try:
+        fields = await asyncio.to_thread(parse_custom_profile_request, transcript)
+        return {"transcript": transcript, "fields": fields}
+    except Exception as err:
+        raise HTTPException(status_code=502, detail=f"Could not fill form: {err}")
 
 
 # --- Stock / Materials Inventory Endpoints ---
