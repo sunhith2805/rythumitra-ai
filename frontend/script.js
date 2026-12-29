@@ -2,7 +2,12 @@ const API_BASE = "http://127.0.0.1:8000";
 let mediaRecorder = null;
 let audioChunks = [];
 let expenseChart = null;
+let cropChart = null;
 let isRecording = false;
+let lastSpoken = { text: "Namaskaram! Tell me your farming expenses, sales, or crop losses.", lang: "tenglish", audioBase64: null };
+
+const BUDGET_STORAGE_KEY = "rythumitra_crop_budgets";
+let latestCropBreakdown = [];
 
 const micBtn = document.getElementById("micBtn");
 const statusText = document.getElementById("statusText");
@@ -11,6 +16,8 @@ const sendBtn = document.getElementById("sendBtn");
 const langSelect = document.getElementById("langSelect");
 const seedBtn = document.getElementById("seedBtn");
 const exportCsvLink = document.getElementById("exportCsvLink");
+const replayBtn = document.getElementById("replayBtn");
+const budgetForm = document.getElementById("budgetForm");
 
 if (exportCsvLink) {
   exportCsvLink.href = `${API_BASE}/api/export/csv`;
@@ -147,6 +154,162 @@ function renderDashboard(data) {
       },
     });
   }
+
+  // Crop Profit vs. Expense Chart
+  latestCropBreakdown = data.crop_breakdown || [];
+  renderCropChart(latestCropBreakdown);
+  renderBudgets(latestCropBreakdown);
+}
+
+function renderCropChart(cropBreakdown) {
+  const cropCanvas = document.getElementById("cropChart");
+  const cropEmpty = document.getElementById("cropChartEmpty");
+  if (!cropCanvas || !cropEmpty) return;
+
+  if (!cropBreakdown || cropBreakdown.length === 0) {
+    cropEmpty.classList.remove("hidden");
+    if (cropChart) {
+      cropChart.destroy();
+      cropChart = null;
+    }
+    return;
+  }
+  cropEmpty.classList.add("hidden");
+
+  if (typeof Chart === "undefined") return;
+  const ctx = cropCanvas.getContext("2d");
+  if (cropChart) cropChart.destroy();
+
+  cropChart = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: cropBreakdown.map((c) => c.crop),
+      datasets: [
+        {
+          label: "Sales (₹)",
+          data: cropBreakdown.map((c) => c.sales),
+          backgroundColor: "#2e7d32",
+          borderRadius: 5,
+        },
+        {
+          label: "Expenses (₹)",
+          data: cropBreakdown.map((c) => c.expenses),
+          backgroundColor: "#d97706",
+          borderRadius: 5,
+        },
+        {
+          label: "Net Profit (₹)",
+          data: cropBreakdown.map((c) => c.net_profit),
+          backgroundColor: "#1565c0",
+          borderRadius: 5,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        tooltip: {
+          callbacks: {
+            label: (context) => ` ${context.dataset.label}: ${formatINR(context.raw)}`,
+          },
+        },
+      },
+      scales: {
+        y: {
+          ticks: {
+            callback: (value) => formatINR(value),
+          },
+        },
+      },
+    },
+  });
+}
+
+function loadBudgets() {
+  try {
+    return JSON.parse(localStorage.getItem(BUDGET_STORAGE_KEY) || "{}");
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveBudgets(budgets) {
+  localStorage.setItem(BUDGET_STORAGE_KEY, JSON.stringify(budgets));
+}
+
+function removeBudget(cropName) {
+  const budgets = loadBudgets();
+  delete budgets[cropName];
+  saveBudgets(budgets);
+  renderBudgets(latestCropBreakdown);
+}
+
+function renderBudgets(cropBreakdown) {
+  const container = document.getElementById("budgetList");
+  if (!container) return;
+
+  const budgets = loadBudgets();
+  const entries = Object.entries(budgets);
+  if (!entries.length) {
+    container.innerHTML = `<p class="empty-msg">No crop budgets set yet. Set a limit above (e.g., Paddy — ₹20,000).</p>`;
+    return;
+  }
+
+  const spentMap = {};
+  (cropBreakdown || []).forEach((c) => {
+    spentMap[String(c.crop).toLowerCase()] = Number(c.expenses || 0);
+  });
+
+  container.innerHTML = entries
+    .map(([cropName, limitVal]) => {
+      const limit = Number(limitVal) || 1;
+      const spent = spentMap[cropName.toLowerCase()] || 0;
+      const rawPct = Math.round((spent / limit) * 100);
+      const barPct = Math.min(rawPct, 100);
+
+      let state = "ok";
+      let note = `On track — ${formatINR(Math.max(limit - spent, 0))} remaining.`;
+      if (rawPct >= 100) {
+        state = "danger";
+        note = `Budget exceeded by ${formatINR(spent - limit)}! Avoid extra spending.`;
+      } else if (rawPct >= 90) {
+        state = "danger";
+        note = `Alert: ${rawPct}% used — almost at limit!`;
+      } else if (rawPct >= 75) {
+        state = "warn";
+        note = `Caution: ${rawPct}% of budget used.`;
+      }
+
+      return `<div class="budget-item">
+        <div class="budget-meta">
+          <strong>${escapeHtml(cropName)}</strong>
+          <div class="budget-actions">
+            <span>${formatINR(spent)} / ${formatINR(limit)} (${rawPct}%)</span>
+            <button class="del-btn" type="button" onclick="removeBudget('${escapeHtml(cropName).replace(/'/g, "\\'")}')">Remove</button>
+          </div>
+        </div>
+        <div class="budget-track">
+          <div class="budget-fill ${state}" style="width: ${barPct}%"></div>
+        </div>
+        <div class="budget-alert ${state}">${note}</div>
+      </div>`;
+    })
+    .join("");
+}
+
+function speakLastReply() {
+  if (lastSpoken.audioBase64) {
+    const audio = new Audio("data:audio/wav;base64," + lastSpoken.audioBase64);
+    audio.play().catch(() => {});
+    return;
+  }
+  if (lastSpoken.text && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(lastSpoken.text);
+    utter.lang = lastSpoken.lang === "telugu" ? "te-IN" : "en-IN";
+    window.speechSynthesis.speak(utter);
+  }
 }
 
 function showReplyAndSpeak(res) {
@@ -156,15 +319,16 @@ function showReplyAndSpeak(res) {
   const replyTelugu = res.reply_telugu || (res.language === "telugu" ? res.reply_text : "");
   const replyTenglish = res.reply_tenglish || (res.language !== "telugu" ? res.reply_text : "");
 
+  // Only show each line when it has distinct content (no duplicate text)
   if (replyTelugu) {
     teluguEl.textContent = replyTelugu;
     teluguEl.classList.remove("hidden");
-  } else if (res.reply_text) {
-    teluguEl.textContent = res.reply_text;
-    teluguEl.classList.remove("hidden");
+  } else {
+    teluguEl.textContent = "";
+    teluguEl.classList.add("hidden");
   }
 
-  if (replyTenglish) {
+  if (replyTenglish && replyTenglish !== replyTelugu) {
     tenglishEl.textContent = replyTenglish;
     tenglishEl.classList.remove("hidden");
   } else {
@@ -172,19 +336,18 @@ function showReplyAndSpeak(res) {
     tenglishEl.classList.add("hidden");
   }
 
-  if (res.audio_base64) {
-    const audio = new Audio("data:audio/wav;base64," + res.audio_base64);
-    audio.play().catch(() => {});
-    return;
+  // Safety fallback if both ended up empty
+  if (!replyTelugu && !replyTenglish && res.reply_text) {
+    tenglishEl.textContent = res.reply_text;
+    tenglishEl.classList.remove("hidden");
   }
 
-  const spokenText = res.reply_telugu || res.reply_text || res.reply_tenglish;
-  if (spokenText && "speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(spokenText);
-    utter.lang = res.language === "telugu" ? "te-IN" : "en-IN";
-    window.speechSynthesis.speak(utter);
-  }
+  lastSpoken = {
+    text: res.reply_telugu || res.reply_text || res.reply_tenglish || "",
+    lang: res.language || "tenglish",
+    audioBase64: res.audio_base64 || null,
+  };
+  speakLastReply();
 }
 
 async function fetchDashboard() {
@@ -210,6 +373,7 @@ async function fetchDashboard() {
       total_sales: summary.total_sales,
       net_profit: summary.net_profit,
       expense_by_category: summary.expense_by_category,
+      crop_breakdown: summary.crop_breakdown || [],
       expenses,
       sales,
       losses,
@@ -412,5 +576,29 @@ if (seedBtn) {
   });
 }
 
+if (replayBtn) {
+  replayBtn.addEventListener("click", speakLastReply);
+}
+
+if (budgetForm) {
+  budgetForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const cropInput = document.getElementById("budgetCrop");
+    const limitInput = document.getElementById("budgetLimit");
+    const cropName = (cropInput.value || "").trim();
+    const limitVal = parseFloat(limitInput.value);
+    if (!cropName || !(limitVal > 0)) return;
+
+    const budgets = loadBudgets();
+    budgets[cropName] = limitVal;
+    saveBudgets(budgets);
+    cropInput.value = "";
+    limitInput.value = "";
+    renderBudgets(latestCropBreakdown);
+    statusText.textContent = `Budget set: ${cropName} — ${formatINR(limitVal)}`;
+  });
+}
+
 window.deleteRecord = deleteRecord;
+window.removeBudget = removeBudget;
 fetchDashboard();
