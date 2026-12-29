@@ -1,38 +1,50 @@
+import asyncio
 import base64
 import os
 from typing import Optional
 import httpx
 
+from backend.voice import speech_to_text, text_to_speech
 
-async def transcribe_audio(audio_bytes: bytes, content_type: str = "audio/webm", language: str = "te") -> Optional[str]:
+_DEEPGRAM_PLACEHOLDERS = {
+    "",
+    "paste_your_deepgram_key_here",
+    "your_deepgram_api_key_here",
+}
+
+
+def _has_deepgram_key() -> bool:
+    return os.getenv("DEEPGRAM_API_KEY", "").strip() not in _DEEPGRAM_PLACEHOLDERS
+
+
+async def transcribe_audio(
+    audio_bytes: bytes,
+    content_type: str = "audio/webm",
+    language: str = "te",
+) -> Optional[str]:
     """
-    Transcribe uploaded audio using Deepgram (priority) or Sarvam Saaras.
-    Returns None if neither API key is configured.
+    Transcribe uploaded audio using Member 1's Deepgram Nova-3 module (priority)
+    or Sarvam Saaras fallback. Returns None if neither API key is configured.
     """
-    deepgram_key = os.getenv("DEEPGRAM_API_KEY", "").strip()
     sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
+    lang_norm = (language or "te").strip().lower()
 
-    if deepgram_key:
-        dg_lang = "te" if language in ("telugu", "te") else "en-IN"
-        url = f"https://api.deepgram.com/v1/listen?model=nova-2&language={dg_lang}&smart_format=true"
-        headers = {
-            "Authorization": f"Token {deepgram_key}",
-            "Content-Type": content_type,
-        }
+    if _has_deepgram_key():
+        if lang_norm in ("telugu", "te"):
+            dg_lang = "te"
+        elif lang_norm == "tenglish":
+            dg_lang = "multi"
+        else:
+            dg_lang = "en-IN"
         try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(url, headers=headers, content=audio_bytes)
-                resp.raise_for_status()
-                data = resp.json()
-                transcript = (
-                    data.get("results", {})
-                    .get("channels", [{}])[0]
-                    .get("alternatives", [{}])[0]
-                    .get("transcript", "")
-                    .strip()
-                )
-                if transcript:
-                    return transcript
+            transcript = await asyncio.to_thread(
+                speech_to_text,
+                audio_bytes,
+                content_type or "audio/webm",
+                dg_lang,
+            )
+            if transcript:
+                return transcript
         except Exception:
             pass
 
@@ -57,16 +69,37 @@ async def transcribe_audio(audio_bytes: bytes, content_type: str = "audio/webm",
 
 async def synthesize_speech(text: str, language: str = "telugu") -> Optional[str]:
     """
-    Generate base64 WAV audio via Sarvam Bulbul TTS if SARVAM_API_KEY is set.
-    Returns None when unconfigured (frontend automatically falls back to browser speechSynthesis).
+    Generate base64 audio for assistant replies:
+    - For Telugu, prioritizes Member 1's Deepgram Flux Telugu TTS (flux-pavan-te, MP3).
+    - Falls back to Sarvam Bulbul TTS (WAV) if SARVAM_API_KEY is configured.
+    - Returns None when unconfigured (frontend falls back to browser speechSynthesis).
     """
-    sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
-    if not sarvam_key or not text.strip():
+    clean_text = (text or "").strip()
+    if not clean_text:
         return None
 
-    lang_code = "te-IN" if language == "telugu" else "en-IN"
+    lang_norm = (language or "telugu").strip().lower()
+
+    if lang_norm in ("telugu", "te") and _has_deepgram_key():
+        try:
+            mp3_bytes = await asyncio.to_thread(
+                text_to_speech,
+                clean_text,
+                "flux-pavan-te",
+                1.0,
+            )
+            if mp3_bytes:
+                return base64.b64encode(mp3_bytes).decode("ascii")
+        except Exception:
+            pass
+
+    sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
+    if not sarvam_key:
+        return None
+
+    lang_code = "te-IN" if lang_norm in ("telugu", "te") else "en-IN"
     payload = {
-        "inputs": [text[:450]],
+        "inputs": [clean_text[:450]],
         "target_language_code": lang_code,
         "speaker": "meera",
         "model": "bulbul:v1",
@@ -77,7 +110,11 @@ async def synthesize_speech(text: str, language: str = "telugu") -> Optional[str
     }
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post("https://api.sarvam.ai/text-to-speech", headers=headers, json=payload)
+            resp = await client.post(
+                "https://api.sarvam.ai/text-to-speech",
+                headers=headers,
+                json=payload,
+            )
             resp.raise_for_status()
             data = resp.json()
             audios = data.get("audios", [])

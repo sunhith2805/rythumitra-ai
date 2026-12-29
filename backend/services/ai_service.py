@@ -1,11 +1,40 @@
+import asyncio
 import json
 import os
 import re
 from typing import Any, Dict, Optional
-import httpx
 
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+try:
+    from backend.ai_agent import format_summary_reply, understand_farmer_message
+except ImportError:
+    format_summary_reply = None
+    understand_farmer_message = None
+
+_GEMINI_PLACEHOLDERS = {
+    "",
+    "paste_your_gemini_key_here",
+    "your_gemini_api_key_here",
+}
+
+_INTENT_MAP = {
+    "add_expense": "log_expense",
+    "add_crop_sale": "log_sale",
+    "add_crop_loss": "log_loss",
+    "get_summary": "get_summary",
+    "get_expenses": "get_summary",
+    "get_sales": "get_summary",
+    "get_losses": "get_summary",
+    "general_chat": "advice",
+}
+
+_CATEGORY_MAP = {
+    "fertilizers": "Fertilizer",
+    "seeds": "Seeds",
+    "labour": "Labor",
+    "irrigation": "Irrigation",
+    "transportation": "Transport",
+    "other": "General",
+}
 
 SYSTEM_PROMPT = """
 You are RythuMitra AI, a warm, practical farm budget and financial assistant for Indian farmers.
@@ -155,46 +184,110 @@ def _fallback_parse(text: str, language: str, summary_context: str = "") -> Dict
     }
 
 
-async def analyze_farmer_message(text: str, language: str, summary_context: str = "") -> Dict[str, Any]:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key or api_key == "your_gemini_api_key_here":
-        return _fallback_parse(text, language, summary_context)
+def _parse_summary_context(summary_context: str) -> Optional[Dict[str, float]]:
+    """Extract numeric totals from analytics_service.format_summary_for_ai() output."""
+    if not summary_context:
+        return None
+    patterns = {
+        "total_sales": r"Sales:\s*₹?(-?[\d,]+(?:\.\d+)?)",
+        "total_expenses": r"Expenses:\s*₹?(-?[\d,]+(?:\.\d+)?)",
+        "total_losses": r"Losses:\s*₹?(-?[\d,]+(?:\.\d+)?)",
+        "net_income": r"Net Profit/Loss:\s*₹?(-?[\d,]+(?:\.\d+)?)",
+    }
+    extracted: Dict[str, float] = {}
+    for key, pattern in patterns.items():
+        match = re.search(pattern, summary_context)
+        if match:
+            try:
+                extracted[key] = float(match.group(1).replace(",", ""))
+            except ValueError:
+                pass
+    return extracted or None
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_MODEL}:generateContent?key={api_key}"
-    )
 
-    user_prompt = (
-        f"Preferred Reply Language: {language}\n"
-        f"Current Farm Financial Context: {summary_context}\n"
-        f"Farmer Message: {text}"
-    )
+def _adapt_agent_result(
+    agent_result: Dict[str, Any],
+    text: str,
+    language: str,
+    summary_context: str = "",
+) -> Dict[str, Any]:
+    """Map Member 1's ai_agent schema to the schema expected by backend/main.py."""
+    raw_intent = str(agent_result.get("intent") or "general_chat")
+    mapped_intent = _INTENT_MAP.get(raw_intent, "advice")
+    data = agent_result.get("data") or {}
 
-    payload = {
-        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "responseMimeType": "application/json",
-        },
+    if mapped_intent == "log_sale":
+        category = "Crop Sale"
+    elif mapped_intent == "log_loss":
+        category = "Weather Loss" if not data.get("reason") else "Crop Loss"
+    else:
+        raw_cat = str(data.get("category") or "other").lower()
+        category = _CATEGORY_MAP.get(raw_cat, "General")
+
+    crop = str(data.get("crop_name") or "General").strip() or "General"
+
+    desc_parts = []
+    if data.get("description"):
+        desc_parts.append(str(data["description"]).strip())
+    if mapped_intent == "log_sale" and data.get("quantity") is not None:
+        unit = f" {data['unit']}" if data.get("unit") else ""
+        price = (
+            f" @ ₹{data['price_per_unit']}"
+            if data.get("price_per_unit") is not None
+            else ""
+        )
+        desc_parts.append(f"{data['quantity']}{unit}{price}")
+    if mapped_intent == "log_loss":
+        if data.get("affected_area"):
+            desc_parts.append(f"Area: {data['affected_area']}")
+        if data.get("reason"):
+            desc_parts.append(f"Reason: {data['reason']}")
+    description = " | ".join(desc_parts) if desc_parts else text.strip()[:120]
+
+    lang_norm = (language or "tenglish").strip().lower()
+    if mapped_intent == "get_summary":
+        parsed_summary = _parse_summary_context(summary_context)
+        if parsed_summary:
+            summary_replies = format_summary_reply(parsed_summary)
+            reply_text = (
+                summary_replies["reply_telugu"]
+                if lang_norm in ("telugu", "te")
+                else summary_replies["reply_tenglish"]
+            )
+        else:
+            reply_text = (
+                agent_result.get("reply_telugu")
+                if lang_norm in ("telugu", "te")
+                else agent_result.get("reply_tenglish")
+            )
+    else:
+        reply_text = (
+            agent_result.get("reply_telugu")
+            if lang_norm in ("telugu", "te")
+            else agent_result.get("reply_tenglish")
+        )
+
+    return {
+        "intent": mapped_intent,
+        "amount": data.get("amount"),
+        "category": category,
+        "crop": crop,
+        "description": description[:150],
+        "reply_text": str(reply_text or "").strip() or "Saved successfully.",
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
-            candidate_text = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-            )
-            parsed = _extract_json_block(candidate_text)
-            if parsed and "intent" in parsed and "reply_text" in parsed:
-                return parsed
-    except Exception:
-        pass
 
-    return _fallback_parse(text, language, summary_context)
+async def analyze_farmer_message(text: str, language: str, summary_context: str = "") -> Dict[str, Any]:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if (
+        api_key in _GEMINI_PLACEHOLDERS
+        or understand_farmer_message is None
+        or format_summary_reply is None
+    ):
+        return _fallback_parse(text, language, summary_context)
+
+    try:
+        agent_result = await asyncio.to_thread(understand_farmer_message, text)
+        return _adapt_agent_result(agent_result, text, language, summary_context)
+    except Exception:
+        return _fallback_parse(text, language, summary_context)

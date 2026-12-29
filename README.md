@@ -5,7 +5,7 @@ RythuMitra AI is a Telugu, Tenglish, and English voice-based farm financial assi
 ## Tech Stack
 - **Frontend:** HTML, CSS, Vanilla JavaScript (Green & White mobile-responsive UI, Vercel-ready)
 - **Backend:** Python, FastAPI, SQLite, SQLModel
-- **AI & Voice:** Google Gemini (`gemini-2.5-flash`), Deepgram STT / Sarvam Saaras STT & Sarvam Bulbul TTS, plus zero-key Browser Web Speech API fallback
+- **AI & Voice:** Google Gemini (`gemini-3.5-flash-lite`), Deepgram STT / Sarvam Saaras STT & Sarvam Bulbul TTS, plus zero-key Browser Web Speech API fallback
 
 ## Folder Structure
 ```text

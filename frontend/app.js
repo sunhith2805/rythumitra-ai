@@ -21,7 +21,9 @@ function formatINR(value) {
 
 function speakText(text, language, audioBase64 = null) {
   if (audioBase64) {
-    const audio = new Audio("data:audio/wav;base64," + audioBase64);
+    // WAV ("RIFF") starts with "UklGR" in base64; Deepgram Flux TTS returns MP3
+    const mime = audioBase64.startsWith("UklGR") ? "audio/wav" : "audio/mpeg";
+    const audio = new Audio(`data:${mime};base64,` + audioBase64);
     audio.play().catch(() => {});
     return;
   }
