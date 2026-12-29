@@ -693,10 +693,18 @@ function cleanupMicStream() {
   }
 }
 
+function audioExtensionForBlob(blob) {
+  const mime = (blob && blob.type ? blob.type : "").toLowerCase();
+  if (mime.includes("mp4") || mime.includes("m4a") || mime.includes("aac")) return "m4a";
+  if (mime.includes("ogg")) return "ogg";
+  if (mime.includes("wav")) return "wav";
+  return "webm";
+}
+
 async function uploadVoiceBlob(blob) {
   setOrbState("thinking", "Transcribing...", "Deepgram Nova-3 listening");
   const formData = new FormData();
-  formData.append("audio", blob, "recording.webm");
+  formData.append("audio", blob, `recording.${audioExtensionForBlob(blob)}`);
   formData.append("language", prefs.language);
   formData.append("profile_id", activeProfileId);
   formData.append("voice", prefs.voice);
@@ -1816,7 +1824,7 @@ cmVoiceFillBtn.addEventListener("click", async () => {
       setCmVoiceState("thinking", "Transcribing & filling form...");
       try {
         const fd = new FormData();
-        fd.append("audio", blob, "custom_mode.webm");
+        fd.append("audio", blob, `custom_mode.${audioExtensionForBlob(blob)}`);
         fd.append("language", prefs.language);
         const res = await fetch(`${API_BASE}/api/profiles/custom/parse-voice`, { method: "POST", body: fd });
         if (!res.ok) {
