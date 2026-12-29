@@ -121,6 +121,20 @@ class ChatLogRead(BaseModel):
     created_at: datetime
 
 
+class BudgetLimitUpdate(BaseModel):
+    profile_id: str = "farmer"
+    limit_amount: float = Field(..., ge=0)
+
+
+class BudgetLimitRead(BaseModel):
+    profile_id: str
+    limit_amount: float
+    spent_amount: float
+    remaining_amount: float
+    percent_used: float
+    status: str  # "none" | "ok" | "warning" | "exceeded"
+
+
 class CropSummary(BaseModel):
     crop: str
     sales: float

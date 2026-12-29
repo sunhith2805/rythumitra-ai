@@ -5,6 +5,8 @@ const API_BASE = "";
 // --- State ---
 let currentFilter = "";
 let currentSearch = "";
+let currentDays = "";
+let currentSort = "newest";
 let latestSummary = null;
 let lastTransactions = [];
 let activeAudio = null;
@@ -15,6 +17,7 @@ const sharedAudio = new Audio();
 sharedAudio.preload = "auto";
 let expenseChartInstance = null;
 let cropChartInstance = null;
+let profitChartInstance = null;
 let mediaRecorder = null;
 let recordingChunks = [];
 let mediaStream = null;
@@ -71,6 +74,19 @@ const seedBtn = document.getElementById("seedBtn");
 const shareBtn = document.getElementById("shareBtn");
 const printBtn = document.getElementById("printBtn");
 const searchInput = document.getElementById("searchInput");
+const dateFilterSelect = document.getElementById("dateFilterSelect");
+const sortSelect = document.getElementById("sortSelect");
+const themeToggleBtn = document.getElementById("themeToggleBtn");
+const themeIcon = document.getElementById("themeIcon");
+const resetModeBtn = document.getElementById("resetModeBtn");
+const budgetForm = document.getElementById("budgetForm");
+const budgetInput = document.getElementById("budgetInput");
+const toggleQtyHelperBtn = document.getElementById("toggleQtyHelperBtn");
+const qtyHelperRow = document.getElementById("qtyHelperRow");
+const calcQty = document.getElementById("calcQty");
+const calcPrice = document.getElementById("calcPrice");
+const calcUnit = document.getElementById("calcUnit");
+const calcPreview = document.getElementById("calcPreview");
 
 const billModal = document.getElementById("billModal");
 const billModalBody = document.getElementById("billModalBody");
@@ -1139,6 +1155,9 @@ function renderCharts(summary) {
 
   // Sales vs Expenses Grouped Bar Chart
   const crops = summary.crop_breakdown || [];
+  const isDark = document.body.dataset.theme === "dark";
+  const tickColor = isDark ? "#b8c9be" : "#4b5d52";
+  const gridColor = isDark ? "rgba(255,255,255,0.08)" : "rgba(15,63,36,0.08)";
   if (cropChartInstance) cropChartInstance.destroy();
   if (crops.length === 0) {
     cropEmpty.classList.remove("hidden");
@@ -1152,7 +1171,7 @@ function renderCharts(summary) {
         labels: crops.map((c) => c.crop),
         datasets: [
           {
-            label: "Sales",
+            label: (activeProfile && activeProfile.income_label) || "Income",
             data: crops.map((c) => c.sales),
             backgroundColor: "#16a34a",
             borderRadius: 6,
@@ -1169,16 +1188,71 @@ function renderCharts(summary) {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-          legend: { position: "bottom", labels: { boxWidth: 11, font: { family: "Plus Jakarta Sans", size: 11 } } },
+          legend: { position: "bottom", labels: { color: tickColor, boxWidth: 11, font: { family: "Plus Jakarta Sans", size: 11 } } },
           tooltip: {
             callbacks: { label: (ctx) => ` ${ctx.dataset.label}: ${formatINR(ctx.raw)}` },
           },
         },
         scales: {
+          x: { ticks: { color: tickColor }, grid: { display: false } },
           y: {
             beginAtZero: true,
-            ticks: { callback: (v) => "₹" + Number(v).toLocaleString("en-IN") },
+            grid: { color: gridColor },
+            ticks: { color: tickColor, callback: (v) => "₹" + Number(v).toLocaleString("en-IN") },
           },
+        },
+      },
+    });
+  }
+
+  // Est. Net Profit / Loss Horizontal Bar Chart
+  const profitCanvas = document.getElementById("profitChart");
+  const profitEmpty = document.getElementById("profitEmpty");
+  const marginBadge = document.getElementById("marginBadge");
+  if (marginBadge) {
+    if (summary.total_sales > 0) {
+      const margin = Math.round((summary.net_profit / summary.total_sales) * 100);
+      marginBadge.textContent = `Est. ${margin}%`;
+    } else {
+      marginBadge.textContent = "Est.";
+    }
+  }
+  if (profitChartInstance) profitChartInstance.destroy();
+  if (crops.length === 0) {
+    profitEmpty.classList.remove("hidden");
+    profitCanvas.classList.add("hidden");
+  } else {
+    profitEmpty.classList.add("hidden");
+    profitCanvas.classList.remove("hidden");
+    profitChartInstance = new Chart(profitCanvas, {
+      type: "bar",
+      data: {
+        labels: crops.map((c) => c.crop),
+        datasets: [
+          {
+            label: "Est. Net",
+            data: crops.map((c) => c.net_profit),
+            backgroundColor: crops.map((c) => (c.net_profit >= 0 ? "#16a34a" : "#dc2626")),
+            borderRadius: 6,
+          },
+        ],
+      },
+      options: {
+        indexAxis: "y",
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: { label: (ctx) => ` Est. Net: ${formatINR(ctx.raw)}` },
+          },
+        },
+        scales: {
+          x: {
+            grid: { color: gridColor },
+            ticks: { color: tickColor, callback: (v) => "₹" + Number(v).toLocaleString("en-IN") },
+          },
+          y: { ticks: { color: tickColor }, grid: { display: false } },
         },
       },
     });
@@ -1260,6 +1334,8 @@ async function loadTransactions() {
   params.set("profile", activeProfileId);
   if (currentFilter) params.set("tx_type", currentFilter);
   if (currentSearch.trim()) params.set("search", currentSearch.trim());
+  if (currentDays) params.set("days", currentDays);
+  if (currentSort) params.set("sort", currentSort);
   const res = await fetch(`${API_BASE}/api/transactions?${params.toString()}`);
   const items = await res.json();
   lastTransactions = items;
@@ -1309,8 +1385,64 @@ async function loadTransactions() {
   });
 }
 
+async function loadBudget() {
+  try {
+    const res = await fetch(`${API_BASE}/api/budgets?profile=${encodeURIComponent(activeProfileId)}`);
+    const b = await res.json();
+    const card = document.getElementById("budgetSection");
+    const badge = document.getElementById("budgetStatusBadge");
+    const sumText = document.getElementById("budgetSummaryText");
+    const alertTe = document.getElementById("budgetAlertTe");
+    const fill = document.getElementById("budgetFill");
+    const spentLbl = document.getElementById("budgetSpentLabel");
+    const pctLbl = document.getElementById("budgetPercentLabel");
+    const remLbl = document.getElementById("budgetRemainLabel");
+
+    card.classList.remove("warning", "exceeded");
+    badge.className = `budget-badge ${b.status}`;
+    spentLbl.textContent = `Spent: ${formatINR(b.spent_amount)}`;
+    budgetInput.value = b.limit_amount > 0 ? String(Math.round(b.limit_amount)) : "";
+
+    if (b.status === "none") {
+      badge.textContent = "No Limit Set";
+      fill.style.width = "0%";
+      pctLbl.textContent = "0% used";
+      remLbl.textContent = "Remaining: —";
+      sumText.textContent = "Set a spending cap to track live progress and get overspend alerts.";
+      alertTe.classList.add("hidden");
+    } else if (b.status === "exceeded") {
+      card.classList.add("exceeded");
+      badge.textContent = "Over Budget";
+      fill.style.width = "100%";
+      pctLbl.textContent = `${b.percent_used}% used`;
+      remLbl.textContent = `Over by ${formatINR(Math.abs(b.remaining_amount))}`;
+      sumText.textContent = `Spending passed your ${formatINR(b.limit_amount)} limit by ${formatINR(Math.abs(b.remaining_amount))}!`;
+      alertTe.textContent = `హెచ్చరిక: మీ బడ్జెట్ పరిమితి (${formatINR(b.limit_amount)}) దాటిపోయింది!`;
+      alertTe.classList.remove("hidden");
+    } else if (b.status === "warning") {
+      card.classList.add("warning");
+      badge.textContent = "Near Limit";
+      fill.style.width = `${Math.min(100, b.percent_used)}%`;
+      pctLbl.textContent = `${b.percent_used}% used`;
+      remLbl.textContent = `Left: ${formatINR(b.remaining_amount)}`;
+      sumText.textContent = `You have used ${b.percent_used}% of your ${formatINR(b.limit_amount)} budget.`;
+      alertTe.textContent = `జాగ్రత్త: మీ బడ్జెట్‌లో ${Math.round(b.percent_used)}% ఖర్చు అయింది.`;
+      alertTe.classList.remove("hidden");
+    } else {
+      badge.textContent = "On Track";
+      fill.style.width = `${Math.min(100, b.percent_used)}%`;
+      pctLbl.textContent = `${b.percent_used}% used`;
+      remLbl.textContent = `Left: ${formatINR(b.remaining_amount)}`;
+      sumText.textContent = `Healthy pace — ${formatINR(b.remaining_amount)} remaining under your ${formatINR(b.limit_amount)} cap.`;
+      alertTe.classList.add("hidden");
+    }
+  } catch (_) {
+    // Non-critical
+  }
+}
+
 async function refreshDashboard() {
-  await Promise.all([loadSummary(), loadTransactions(), loadInsights(), loadStock()]);
+  await Promise.all([loadSummary(), loadTransactions(), loadInsights(), loadStock(), loadBudget()]);
 }
 
 function renderQuickChips() {
@@ -1506,6 +1638,7 @@ function applyProfileToUI(profile) {
   document.getElementById("txCrop").placeholder = profile.entity_placeholder;
   document.getElementById("txCrop").value = profile.default_entity;
   document.getElementById("entitySummaryTitle").textContent = `${profile.entity_label}-Wise Summary`;
+  document.getElementById("profitChartTitle").textContent = `${profile.entity_label} Net Profit`;
   document.getElementById("ledgerEntityCol").textContent = profile.entity_label;
 
   populateCategorySelects(profile.categories || ["General"]);
@@ -1855,8 +1988,75 @@ manualForm.addEventListener("submit", async (e) => {
   });
   manualForm.reset();
   document.getElementById("txCrop").value = defaultEntity;
+  calcPreview.textContent = "= ₹0";
   showToast(`Saved ${payload.tx_type}: ${formatINR(payload.amount)} (${payload.crop})`);
   await refreshDashboard();
+});
+
+// --- Qty x Price Quick Calculator ---
+function updateQtyCalc() {
+  const q = parseFloat(calcQty.value) || 0;
+  const p = parseFloat(calcPrice.value) || 0;
+  const total = Math.round(q * p * 100) / 100;
+  calcPreview.textContent = `= ${formatINR(total)}`;
+  if (total > 0) {
+    document.getElementById("txAmount").value = String(total);
+    const unit = calcUnit.value.trim() || "units";
+    document.getElementById("txDesc").value = `${q} ${unit} @ ₹${p.toLocaleString("en-IN")}`;
+  }
+}
+
+toggleQtyHelperBtn.addEventListener("click", () => {
+  qtyHelperRow.classList.toggle("hidden");
+});
+[calcQty, calcPrice, calcUnit].forEach((el) => el.addEventListener("input", updateQtyCalc));
+
+// --- Budget Limit Form ---
+budgetForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const limitVal = parseFloat(budgetInput.value);
+  if (Number.isNaN(limitVal) || limitVal < 0) return;
+  await fetch(`${API_BASE}/api/budgets`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ profile_id: activeProfileId, limit_amount: limitVal }),
+  });
+  showToast(limitVal > 0 ? `Budget limit set to ${formatINR(limitVal)}` : "Budget limit cleared");
+  await loadBudget();
+});
+
+// --- Reset Current Mode ---
+resetModeBtn.addEventListener("click", async () => {
+  const label = (activeProfile && activeProfile.brand_name) || activeProfileId;
+  if (!window.confirm(`Clear all transactions, stock, and chat history ONLY in ${label}? Other modes will stay untouched.`)) {
+    return;
+  }
+  await fetch(`${API_BASE}/api/workspace/reset?profile=${encodeURIComponent(activeProfileId)}`, { method: "POST" });
+  showToast(`Cleared ${label} workspace`);
+  await Promise.all([refreshDashboard(), loadChatHistory()]);
+});
+
+// --- Dark / Light Mode Toggle ---
+function applyTheme(theme) {
+  document.body.dataset.theme = theme;
+  themeIcon.textContent = theme === "dark" ? "☀️" : "🌙";
+  localStorage.setItem("rm_theme", theme);
+  if (latestSummary) renderCharts(latestSummary);
+}
+applyTheme(localStorage.getItem("rm_theme") || "light");
+
+themeToggleBtn.addEventListener("click", () => {
+  applyTheme(document.body.dataset.theme === "dark" ? "light" : "dark");
+});
+
+// --- Date Filter & Sort ---
+dateFilterSelect.addEventListener("change", () => {
+  currentDays = dateFilterSelect.value;
+  loadTransactions();
+});
+sortSelect.addEventListener("change", () => {
+  currentSort = sortSelect.value;
+  loadTransactions();
 });
 
 seedBtn.addEventListener("click", async () => {
@@ -1890,6 +2090,12 @@ cancelEditBtn.addEventListener("click", closeEditModalFn);
 
 // Close modals with Escape
 document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    chatInput.focus();
+    chatInput.select();
+    return;
+  }
   if (e.key === "Escape") {
     closeBillModalFn();
     closeEditModalFn();
@@ -2026,8 +2232,13 @@ async function loadWeather({ city = null, lat = null, lon = null, save = false }
       localStorage.setItem("rm_weather_lon", String(lon));
     }
   } catch (err) {
-    document.getElementById("weatherCondEn").textContent = "Weather offline";
-    document.getElementById("weatherVerdictEn").textContent = err.message || "Could not load live weather.";
+    if (latestWeather) {
+      renderWeather(latestWeather);
+      showToast(err.message || "Location not found — try your city or district name.", { type: "error" });
+    } else {
+      document.getElementById("weatherCondEn").textContent = "Location not found";
+      document.getElementById("weatherVerdictEn").textContent = err.message || "Could not load live weather.";
+    }
   }
 }
 

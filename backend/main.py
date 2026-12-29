@@ -3,7 +3,7 @@ import base64
 import inspect
 import re
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional
 
@@ -16,7 +16,7 @@ from sqlmodel import Session, delete, select
 
 try:
     from backend.database import create_db_and_tables, get_session
-    from backend.models import ChatLog, CustomProfile, StockItem, Transaction
+    from backend.models import BudgetLimit, ChatLog, CustomProfile, StockItem, Transaction
     from backend.profiles import (
         BUILTIN_PROFILES,
         build_custom_profile,
@@ -26,6 +26,8 @@ try:
     from backend.schemas import (
         AssistantRequest,
         AssistantResponse,
+        BudgetLimitRead,
+        BudgetLimitUpdate,
         ChatLogRead,
         CustomProfileCreate,
         DashboardSummary,
@@ -54,7 +56,7 @@ try:
     )
 except ImportError:
     from database import create_db_and_tables, get_session
-    from models import ChatLog, CustomProfile, StockItem, Transaction
+    from models import BudgetLimit, ChatLog, CustomProfile, StockItem, Transaction
     from profiles import (
         BUILTIN_PROFILES,
         build_custom_profile,
@@ -64,6 +66,8 @@ except ImportError:
     from schemas import (
         AssistantRequest,
         AssistantResponse,
+        BudgetLimitRead,
+        BudgetLimitUpdate,
         ChatLogRead,
         CustomProfileCreate,
         DashboardSummary,
@@ -557,6 +561,70 @@ def delete_stock(item_id: int, session: Session = Depends(get_session)):
 
 # --- Insights & Live Weather ---
 
+def _compute_budget_status(session: Session, profile_id: str) -> BudgetLimitRead:
+    row = session.exec(select(BudgetLimit).where(BudgetLimit.profile_id == profile_id)).first()
+    limit_amt = float(row.limit_amount) if row else 0.0
+    summary = compute_dashboard_summary(session, profile_id=profile_id)
+    spent = float(summary.total_expenses)
+    if limit_amt <= 0:
+        return BudgetLimitRead(
+            profile_id=profile_id,
+            limit_amount=0.0,
+            spent_amount=round(spent, 2),
+            remaining_amount=0.0,
+            percent_used=0.0,
+            status="none",
+        )
+    pct = round((spent / limit_amt) * 100.0, 1)
+    remaining = round(limit_amt - spent, 2)
+    status = "exceeded" if pct >= 100 else ("warning" if pct >= 75 else "ok")
+    return BudgetLimitRead(
+        profile_id=profile_id,
+        limit_amount=round(limit_amt, 2),
+        spent_amount=round(spent, 2),
+        remaining_amount=remaining,
+        percent_used=pct,
+        status=status,
+    )
+
+
+@app.get("/api/budgets", response_model=BudgetLimitRead)
+def get_budget(profile: str = "farmer", session: Session = Depends(get_session)):
+    active = _get_active_profile(session, profile)
+    return _compute_budget_status(session, active["id"])
+
+
+@app.put("/api/budgets", response_model=BudgetLimitRead)
+def set_budget(payload: BudgetLimitUpdate, session: Session = Depends(get_session)):
+    active = _get_active_profile(session, payload.profile_id)
+    pid = active["id"]
+    row = session.exec(select(BudgetLimit).where(BudgetLimit.profile_id == pid)).first()
+    if row is None:
+        row = BudgetLimit(
+            profile_id=pid,
+            limit_amount=float(payload.limit_amount),
+            updated_at=datetime.now(timezone.utc),
+        )
+    else:
+        row.limit_amount = float(payload.limit_amount)
+        row.updated_at = datetime.now(timezone.utc)
+    session.add(row)
+    session.commit()
+    return _compute_budget_status(session, pid)
+
+
+@app.post("/api/workspace/reset")
+def reset_workspace(profile: str = "farmer", session: Session = Depends(get_session)):
+    """Clear transactions, stock, and chat history for ONLY the active workspace mode."""
+    active = _get_active_profile(session, profile)
+    pid = active["id"]
+    session.exec(delete(Transaction).where(Transaction.profile_id == pid))
+    session.exec(delete(StockItem).where(StockItem.profile_id == pid))
+    session.exec(delete(ChatLog).where(ChatLog.profile_id == pid))
+    session.commit()
+    return {"reset": True, "profile_id": pid}
+
+
 @app.get("/api/insights")
 def get_insights(profile: str = "farmer", session: Session = Depends(get_session)):
     active = _get_active_profile(session, profile)
@@ -696,17 +764,27 @@ def list_transactions(
     profile: str = "farmer",
     tx_type: Optional[str] = None,
     search: Optional[str] = None,
+    days: Optional[int] = None,
+    sort: Optional[str] = "newest",
     session: Session = Depends(get_session),
 ):
     active = _get_active_profile(session, profile)
-    query = (
-        select(Transaction)
-        .where(Transaction.profile_id == active["id"])
-        .order_by(Transaction.created_at.desc())
-    )
+    query = select(Transaction).where(Transaction.profile_id == active["id"])
     if tx_type in ("expense", "sale", "loss"):
         query = query.where(Transaction.tx_type == tx_type)
     items = session.exec(query).all()
+
+    if days is not None and days > 0:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+        filtered = []
+        for tx in items:
+            dt = tx.created_at
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt >= cutoff:
+                filtered.append(tx)
+        items = filtered
+
     if search:
         q = search.strip().lower()
         items = [
@@ -717,6 +795,13 @@ def list_transactions(
             or q in tx.description.lower()
             or q in tx.tx_type.lower()
         ]
+
+    if sort == "highest":
+        items.sort(key=lambda t: t.amount, reverse=True)
+    elif sort == "lowest":
+        items.sort(key=lambda t: t.amount)
+    else:
+        items.sort(key=lambda t: t.created_at, reverse=True)
     return items
 
 
