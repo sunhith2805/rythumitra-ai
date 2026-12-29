@@ -20,8 +20,8 @@
 <body>
   <!-- Print-only Passbook Header -->
   <div class="print-header">
-    <h1>RythuMitra AI — Farm Financial Passbook (రైతుమిత్ర ఖాతా పుస్తకం)</h1>
-    <p id="printMeta">Generated today • Estimated net result excludes farmer-reported crop losses.</p>
+    <h1 id="printTitle">RythuMitra AI — Financial Passbook (ఖాతా పుస్తకం)</h1>
+    <p id="printMeta">Generated today • Estimated net result excludes reported losses/wastage.</p>
   </div>
 
   <!-- Top Navigation Bar -->
@@ -33,10 +33,10 @@
         </div>
         <div>
           <div class="brand-row">
-            <h1>RythuMitra AI</h1>
+            <h1 id="brandName">RythuMitra AI</h1>
             <span class="ai-badge">Nova-3 + Gemini</span>
           </div>
-          <p class="subtitle telugu">మీ గొంతు • మీ పంట • మీ ఆర్థిక మిత్రుడు</p>
+          <p id="brandSubtitle" class="subtitle telugu">మీ గొంతు • మీ పంట • మీ ఆర్థిక మిత్రుడు</p>
         </div>
       </div>
 
@@ -101,6 +101,18 @@
       </div>
     </div>
   </header>
+
+  <!-- Profession Mode Switcher Bar -->
+  <nav class="mode-bar no-print" aria-label="Business Mode Selector">
+    <div class="mode-bar-inner">
+      <div id="modeTabs" class="mode-tabs" role="tablist">
+        <button class="mode-tab active" data-profile="farmer" type="button">🌾 Farmer</button>
+        <button class="mode-tab" data-profile="builder" type="button">🏗️ Builder</button>
+        <button class="mode-tab" data-profile="shopkeeper" type="button">🏪 Shop</button>
+      </div>
+      <button id="addCustomModeBtn" class="mode-add-btn" type="button">+ Custom Business</button>
+    </div>
+  </nav>
 
   <main class="container">
     <!-- Voice-First AI Command Stage -->
@@ -225,44 +237,68 @@
     </section>
 
     <!-- Smart Deterministic Insights Strip -->
-    <section id="insightsSection" class="insights-strip" aria-label="Smart Farm Insights"></section>
+    <section id="insightsSection" class="insights-strip" aria-label="Smart Insights"></section>
+
+    <!-- Material / Stock Quantity Tracker (Builder, Shop, Custom) -->
+    <section id="stockSection" class="card stock-card hidden">
+      <div class="card-head">
+        <div>
+          <h3 id="stockTitle">Site Material Stock</h3>
+          <p id="stockSubtitle" class="card-sub">Track quantities purchased, used &amp; remaining</p>
+        </div>
+        <button id="toggleAddStockBtn" class="mini-btn no-print" type="button">+ Add Item</button>
+      </div>
+
+      <form id="addStockForm" class="stock-add-form hidden no-print">
+        <input id="stockItemName" type="text" placeholder="Item (e.g., Cement, Bricks)" required />
+        <input id="stockSite" type="text" placeholder="Site / Group" />
+        <input id="stockUnit" type="text" placeholder="Unit (bags, pcs, kg)" value="bags" required />
+        <input id="stockQtyIn" type="number" min="0" step="any" placeholder="Qty In" required />
+        <input id="stockLowThreshold" type="number" min="0" step="any" placeholder="Low Alert" value="10" />
+        <button type="submit" class="btn-primary">Add</button>
+      </form>
+
+      <div id="stockGrid" class="stock-grid">
+        <p class="empty-state">No stock tracked yet. Say "50 bags cement 18000" or click <strong>+ Add Item</strong>.</p>
+      </div>
+    </section>
 
     <!-- KPI Summary Grid (Strict Separation of Crop Losses) -->
     <section class="kpi-grid">
       <div class="kpi-card sales">
         <div class="kpi-head">
-          <span class="kpi-label">Sales Revenue <span class="telugu-inline">(అమ్మకాలు)</span></span>
+          <span class="kpi-label"><span id="kpiSalesLabel">Sales Revenue</span> <span id="kpiSalesTe" class="telugu-inline">(అమ్మకాలు)</span></span>
           <span class="kpi-icon green">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
           </span>
         </div>
         <strong id="kpiSales" class="kpi-value tabular">₹0</strong>
-        <span class="kpi-sub">Recorded crop sales</span>
+        <span id="kpiSalesSub" class="kpi-sub">Recorded crop sales</span>
       </div>
 
       <div class="kpi-card expenses">
         <div class="kpi-head">
-          <span class="kpi-label">Total Expenses <span class="telugu-inline">(ఖర్చులు)</span></span>
+          <span class="kpi-label"><span id="kpiExpensesLabel">Total Expenses</span> <span id="kpiExpensesTe" class="telugu-inline">(ఖర్చులు)</span></span>
           <span class="kpi-icon amber">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
           </span>
         </div>
         <strong id="kpiExpenses" class="kpi-value tabular">₹0</strong>
-        <span class="kpi-sub">Seeds, fertilizer, labor &amp; inputs</span>
+        <span id="kpiExpensesSub" class="kpi-sub">Seeds, fertilizer, labor &amp; inputs</span>
       </div>
 
       <div class="kpi-card profit">
         <div class="kpi-head">
-          <span class="kpi-label">Est. Net Result <span class="telugu-inline">(అంచనా నికర)</span></span>
+          <span class="kpi-label"><span id="kpiProfitLabel">Est. Net Result</span> <span id="kpiProfitTe" class="telugu-inline">(అంచనా నికర)</span></span>
           <span class="estimate-tag">Estimate</span>
         </div>
         <strong id="kpiProfit" class="kpi-value tabular">₹0</strong>
-        <span class="kpi-sub">Sales − Expenses • excludes losses</span>
+        <span id="kpiProfitSub" class="kpi-sub">Income − Expenses • excludes losses</span>
       </div>
 
       <div class="kpi-card losses">
         <div class="kpi-head">
-          <span class="kpi-label">Crop Losses <span class="telugu-inline">(పంట నష్టం)</span></span>
+          <span class="kpi-label"><span id="kpiLossesLabel">Crop Losses</span> <span id="kpiLossesTe" class="telugu-inline">(పంట నష్టం)</span></span>
           <span class="separate-tag">Separate</span>
         </div>
         <strong id="kpiLosses" class="kpi-value tabular">₹0</strong>
@@ -327,7 +363,7 @@
           </div>
           <div class="form-row">
             <label>
-              Crop
+              <span id="txEntityLabel">Crop</span>
               <input id="txCrop" type="text" placeholder="Paddy, Cotton, Chilli..." value="Paddy" required />
             </label>
             <label>
@@ -358,8 +394,8 @@
       <div class="card">
         <div class="card-head">
           <div>
-            <h3>Crop-Wise Summary</h3>
-            <p class="card-sub">Estimated margin excludes reported crop losses</p>
+            <h3 id="entitySummaryTitle">Crop-Wise Summary</h3>
+            <p class="card-sub">Estimated margin excludes reported losses/wastage</p>
           </div>
         </div>
         <div id="cropBreakdown" class="crop-list">
@@ -394,7 +430,7 @@
           <thead>
             <tr>
               <th>Type</th>
-              <th>Crop</th>
+              <th id="ledgerEntityCol">Crop</th>
               <th>Category</th>
               <th>Description</th>
               <th class="right">Amount</th>
@@ -499,6 +535,47 @@
         <div class="modal-actions end">
           <button id="cancelEditBtn" class="btn-outline-dark" type="button">Cancel</button>
           <button type="submit" class="btn-primary">Update Record</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Custom Business Profile Modal -->
+  <div id="customModeModal" class="modal-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="customModeTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="customModeTitle">Create Custom Business Mode</h3>
+          <p class="card-sub">Works for tailoring, dairy, catering, mechanics, hostels — anything!</p>
+        </div>
+        <button id="closeCustomModeModal" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <form id="customModeForm" class="manual-form">
+        <label>
+          Business / Mode Name
+          <input id="cmBrandName" type="text" placeholder="e.g., DairyMitra AI, Tailor Shop" required />
+        </label>
+        <div class="form-row">
+          <label>
+            What You Track
+            <input id="cmEntityLabel" type="text" placeholder="e.g., Order, Batch, Shed" value="Project" required />
+          </label>
+          <label>
+            Income Label
+            <input id="cmIncomeLabel" type="text" placeholder="e.g., Client Payments" value="Sales" required />
+          </label>
+        </div>
+        <label>
+          Loss / Wastage Label (kept separate)
+          <input id="cmLossLabel" type="text" placeholder="e.g., Spoilage, Returns" value="Wastage / Loss" required />
+        </label>
+        <label>
+          Expense Categories (comma-separated)
+          <input id="cmCategories" type="text" placeholder="e.g., Feed, Medicine, Electricity, Labor" value="Materials, Labor, Transport, Utilities" required />
+        </label>
+        <div class="modal-actions end">
+          <button id="cancelCustomModeBtn" class="btn-outline-dark" type="button">Cancel</button>
+          <button type="submit" class="btn-primary">Create &amp; Switch</button>
         </div>
       </form>
     </div>

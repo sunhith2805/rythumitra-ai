@@ -27,6 +27,7 @@ VALID_INTENTS = {
     "add_expense",
     "add_crop_loss",
     "add_crop_sale",
+    "stock_update",
     "get_summary",
     "get_expenses",
     "get_sales",
@@ -71,7 +72,50 @@ DATA_KEYS = (
     "quantity",
     "unit",
     "price_per_unit",
+    "stock_action",
+    "item_name",
 )
+
+
+def _build_system_prompt(profile: Optional[Dict[str, Any]] = None) -> str:
+    if not profile or profile.get("id") == "farmer":
+        return SYSTEM_PROMPT
+    cats = " | ".join(f'"{c}"' for c in profile.get("ai_categories") or ["other"])
+    entity_label = profile.get("entity_label") or "Project"
+    role = profile.get("gemini_role") or "a helpful voice-first business financial assistant."
+    loss_rule = profile.get("gemini_loss_rule") or "Never confuse wastage/losses with expenses."
+    examples = profile.get("gemini_examples") or ""
+    return f"""
+You are {role}
+The user may speak or type in Telugu, Tenglish, or English.
+Use any provided recent conversation context to resolve follow-ups.
+Return ONLY valid JSON:
+{{
+  "intent": "add_expense" | "add_crop_loss" | "add_crop_sale" | "stock_update" | "get_summary" | "get_expenses" | "get_sales" | "get_losses" | "general_chat",
+  "data": {{
+    "category": {cats} | null,
+    "amount": number or null,
+    "description": string or null,
+    "crop_name": string or null ({entity_label} name),
+    "affected_area": string or null,
+    "reason": string or null,
+    "quantity": number or null,
+    "unit": string or null,
+    "price_per_unit": number or null,
+    "stock_action": "in" | "used" | null,
+    "item_name": string or null
+  }},
+  "reply_telugu": "Very short warm reply in natural Telugu script (1 sentence, under 12 words).",
+  "reply_tenglish": "Same very short reply in easy Tenglish/English (1 sentence, under 12 words)."
+}}
+STRICT RULES:
+1. {loss_rule}
+2. For purchases/sales with quantity and price_per_unit and no total, set amount = quantity * price_per_unit.
+3. If the user mentions buying physical material/stock with a quantity (e.g. "50 bags cement 18000"), use intent="add_expense" AND set stock_action="in", item_name, quantity, unit so stock updates automatically.
+4. If the user ONLY reports using/consuming stock without money (e.g. "20 bags cement used today"), use intent="stock_update" with stock_action="used", item_name, quantity, unit.
+5. Never promise guaranteed profit; always refer to net profit as an estimate.
+6. {examples}
+"""
 
 SYSTEM_PROMPT = """
 You are RythuMitra AI, a warm, respectful farming financial assistant for Telugu-speaking farmers.
@@ -232,8 +276,12 @@ def _empty_data() -> Dict[str, Any]:
     return {key: None for key in DATA_KEYS}
 
 
-def _normalize_result(parsed: Dict[str, Any], user_text: str) -> Dict[str, Any]:
-    """Ensure the returned dict strictly matches Member 1's Integration Contract."""
+def _normalize_result(
+    parsed: Dict[str, Any],
+    user_text: str,
+    profile: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Ensure the returned dict strictly matches the Integration Contract."""
     raw_intent = str(parsed.get("intent") or "general_chat").strip().lower()
     intent = raw_intent if raw_intent in VALID_INTENTS else "general_chat"
 
@@ -245,18 +293,35 @@ def _normalize_result(parsed: Dict[str, Any], user_text: str) -> Dict[str, Any]:
     for key in DATA_KEYS:
         data[key] = raw_data.get(key)
 
-    data["category"] = _normalize_category(data["category"])
+    if profile and profile.get("id") != "farmer":
+        raw_cat = str(data["category"] or "").strip().lower()
+        allowed_ai = set(profile.get("ai_categories") or [])
+        cat_map = profile.get("category_map") or {}
+        if raw_cat in allowed_ai:
+            data["category"] = raw_cat
+        elif raw_cat in cat_map:
+            data["category"] = raw_cat
+        elif raw_cat and raw_cat != "null":
+            data["category"] = raw_cat
+        else:
+            data["category"] = None
+    else:
+        data["category"] = _normalize_category(data["category"])
+
     data["amount"] = _to_number(data["amount"])
     data["quantity"] = _to_number(data["quantity"])
     data["price_per_unit"] = _to_number(data["price_per_unit"])
 
-    for str_key in ("description", "crop_name", "affected_area", "reason", "unit"):
+    for str_key in ("description", "crop_name", "affected_area", "reason", "unit", "item_name"):
         if data[str_key] is not None:
             stripped = str(data[str_key]).strip()
             data[str_key] = stripped or None
 
+    raw_action = str(data.get("stock_action") or "").strip().lower()
+    data["stock_action"] = raw_action if raw_action in ("in", "used") else None
+
     if (
-        intent == "add_crop_sale"
+        intent in ("add_crop_sale", "add_expense")
         and data["amount"] is None
         and data["quantity"] is not None
         and data["price_per_unit"] is not None
@@ -294,19 +359,20 @@ def _fallback_error_reply(user_text: str) -> Dict[str, Any]:
 def understand_farmer_message(
     user_text: str,
     conversation_history: Optional[List[Dict[str, str]]] = None,
+    profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Analyze a Telugu, Tenglish, or English farmer message with Google Gemini.
-    Optionally accepts recent conversation turns for follow-up understanding.
-    Returns dict with keys: intent, data, reply_telugu, reply_tenglish.
+    Analyze a Telugu, Tenglish, or English message with Google Gemini.
+    Adapts dynamically to Farmer, Builder, Shopkeeper, or Custom profiles while
+    keeping full backward compatibility with Member 1's integration contract.
     """
     clean_text = (user_text or "").strip()
     if not clean_text:
         return {
             "intent": "general_chat",
             "data": _empty_data(),
-            "reply_telugu": "నమస్కారం! మీ పంట ఖర్చులు, అమ్మకాలు లేదా నష్టాలను చెప్పండి.",
-            "reply_tenglish": "Namaskaram! Mee panta kharchulu, ammakalu leda nashtalu cheppandi.",
+            "reply_telugu": (profile or {}).get("welcome_te") or "నమస్కారం! మీ ఖర్చులు, ఆదాయం లేదా నష్టాలను చెప్పండి.",
+            "reply_tenglish": (profile or {}).get("welcome_ten") or "Namaskaram! Tell me an expense, income, or loss.",
         }
 
     client = _get_client()
@@ -317,22 +383,22 @@ def understand_farmer_message(
             user_msg = str(turn.get("user") or "").strip()
             bot_msg = str(turn.get("assistant") or "").strip()
             if user_msg:
-                history_lines.append(f"Farmer: {user_msg}")
+                history_lines.append(f"User: {user_msg}")
             if bot_msg:
-                history_lines.append(f"RythuMitra: {bot_msg}")
+                history_lines.append(f"Assistant: {bot_msg}")
         context_block = "\n".join(history_lines)
         contents = (
             f"Recent conversation (oldest first):\n{context_block}\n\n"
-            f"Current farmer message:\n{clean_text}"
+            f"Current message:\n{clean_text}"
         )
     else:
         contents = clean_text
 
     model_name = _get_model_name()
     config_kwargs: Dict[str, Any] = {
-        "system_instruction": SYSTEM_PROMPT,
+        "system_instruction": _build_system_prompt(profile),
         "response_mime_type": "application/json",
-        "max_output_tokens": 260,
+        "max_output_tokens": 280,
     }
     if hasattr(types, "ThinkingConfig") and hasattr(types, "ThinkingLevel"):
         if "3.5" in model_name or "3." in model_name:
@@ -350,7 +416,7 @@ def understand_farmer_message(
         parsed = _extract_json(response.text or "")
         if parsed is None:
             return _fallback_error_reply(clean_text)
-        return _normalize_result(parsed, clean_text)
+        return _normalize_result(parsed, clean_text, profile=profile)
     except Exception:
         return _fallback_error_reply(clean_text)
 
@@ -359,15 +425,17 @@ def advise_crop_sowing_with_weather(
     user_text: str,
     weather_data: Dict[str, Any],
     conversation_history: Optional[List[Dict[str, str]]] = None,
+    profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Send the farmer's crop-sowing question together with live Open-Meteo weather
-    data to Google Gemini so Gemini answers specifically whether that crop is
-    suitable to sow/add right now.
+    Send the user's weather-sensitive question (crop sowing for farmers OR
+    concrete/slab/brickwork/painting for builders) together with live Open-Meteo
+    weather data to Google Gemini.
     """
     clean_text = (user_text or "").strip()
     client = _get_client()
     model_name = _get_model_name()
+    is_builder = bool(profile and profile.get("weather_mode") == "construction")
 
     loc = (weather_data or {}).get("location") or {}
     cur = (weather_data or {}).get("current") or {}
@@ -398,20 +466,39 @@ def advise_crop_sowing_with_weather(
         lines = []
         for turn in conversation_history[-2:]:
             if turn.get("user"):
-                lines.append(f"Farmer: {turn['user']}")
+                lines.append(f"User: {turn['user']}")
             if turn.get("assistant"):
-                lines.append(f"RythuMitra: {turn['assistant']}")
+                lines.append(f"Assistant: {turn['assistant']}")
         if lines:
             history_block = "Recent conversation:\n" + "\n".join(lines) + "\n\n"
+
+    system_prompt = CROP_ADVISORY_PROMPT
+    if is_builder:
+        system_prompt = """
+You are BuildMitra AI, a practical construction advisor for Telugu/English builders and contractors.
+The builder is asking whether today's weather is good for concrete pouring/slab work, brickwork, plastering, painting, roofing, or curing.
+You are given REAL live weather and a 5-day forecast from Open-Meteo.
+Return ONLY valid JSON:
+{
+  "crop_name": string or null (task name like "Concrete Slab", "Painting"),
+  "suitability": "yes" | "caution" | "wait",
+  "reply_telugu": "Direct practical answer in natural Telugu script (1-2 short sentences).",
+  "reply_tenglish": "Same direct answer in easy Tenglish/English (1-2 short sentences)."
+}
+RULES:
+1. Directly answer YES, CAUTION, or WAIT for the exact construction task asked.
+2. Base your advice on rain probability, humidity, temperature (curing/cracks), and wind speed.
+3. Do NOT recite a generic weather report. Keep replies crisp for voice playback.
+"""
 
     contents = (
         f"{history_block}"
         f"LIVE WEATHER DATA:\n{json.dumps(compact_weather, ensure_ascii=False)}\n\n"
-        f"FARMER SOWING QUESTION:\n{clean_text}"
+        f"USER QUESTION:\n{clean_text}"
     )
 
     config_kwargs: Dict[str, Any] = {
-        "system_instruction": CROP_ADVISORY_PROMPT,
+        "system_instruction": system_prompt,
         "response_mime_type": "application/json",
         "max_output_tokens": 280,
     }
@@ -432,15 +519,15 @@ def advise_crop_sowing_with_weather(
     if suitability not in ("yes", "caution", "wait"):
         suitability = "caution"
 
-    crop_name = str(parsed.get("crop_name") or "").strip() or None
+    topic_name = str(parsed.get("crop_name") or "").strip() or None
     reply_te = str(parsed.get("reply_telugu") or "").strip()
     reply_ten = str(parsed.get("reply_tenglish") or "").strip()
     if not reply_te or not reply_ten:
-        raise ValueError("Gemini returned an empty crop sowing reply.")
+        raise ValueError("Gemini returned an empty weather-advisory reply.")
 
     data = _empty_data()
-    data["crop_name"] = crop_name
-    data["description"] = f"Sowing advice ({suitability})"
+    data["crop_name"] = topic_name
+    data["description"] = f"Weather advice ({suitability})"
 
     return {
         "intent": "crop_advisory",
@@ -454,27 +541,56 @@ def advise_crop_sowing_with_weather(
 def extract_bill_items(
     image_bytes: bytes,
     mime_type: str = "image/jpeg",
+    profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Scan a photo of an agricultural bill, receipt, or handwritten farm diary
-    using Gemini multimodal vision and return structured line items.
+    Scan a photo of an invoice, receipt, or handwritten notebook using Gemini
+    multimodal vision and return structured line items matching the active profile.
     """
     if not image_bytes:
         raise ValueError("Image data must not be empty.")
 
     client = _get_client()
     safe_mime = mime_type if mime_type and mime_type.startswith("image/") else "image/jpeg"
+    pid = (profile or {}).get("id", "farmer")
+
+    prompt = BILL_SCAN_PROMPT
+    if profile and pid != "farmer":
+        cats = ", ".join(profile.get("ai_categories") or ["other"])
+        entity = profile.get("entity_label") or "Project"
+        prompt = f"""
+You are {profile.get('brand_name', 'MitraAI')} reading a photo of a business bill, hardware/cement invoice, wholesale receipt, or handwritten ledger.
+Extract all readable expense or income line items.
+Return ONLY valid JSON:
+{{
+  "vendor": string or null,
+  "date": string or null,
+  "items": [
+    {{
+      "tx_type": "expense" | "sale",
+      "category": one of [{cats}],
+      "crop_name": string or null ({entity} name if visible, else null),
+      "amount": number,
+      "description": "short clear description with quantity/unit if visible"
+    }}
+  ],
+  "total_amount": number or null,
+  "reply_telugu": "Short warm summary in Telugu script (1 sentence).",
+  "reply_tenglish": "Short summary in easy Tenglish/English (1 sentence)."
+}}
+RULES: Only include items with a readable positive numeric amount. Never guess unreadable numbers.
+"""
 
     response = client.models.generate_content(
         model=_get_model_name(),
         contents=[
             types.Part.from_bytes(data=image_bytes, mime_type=safe_mime),
-            "Extract all readable farm expense or crop sale line items from this photo.",
+            "Extract all readable expense or income line items from this bill/photo.",
         ],
         config=types.GenerateContentConfig(
-            system_instruction=BILL_SCAN_PROMPT,
+            system_instruction=prompt,
             response_mime_type="application/json",
-            temperature=0.1,
+            max_output_tokens=600,
         ),
     )
 
@@ -489,6 +605,7 @@ def extract_bill_items(
             "reply_tenglish": "Ee photo lo details clear ga kanipinchaledu. Dayachesi clear photo upload cheyandi.",
         }
 
+    default_entity = (profile or {}).get("default_entity", "General")
     raw_items = parsed.get("items") or []
     cleaned_items: List[Dict[str, Any]] = []
     if isinstance(raw_items, list):
@@ -501,8 +618,12 @@ def extract_bill_items(
             tx_type = str(item.get("tx_type") or "expense").strip().lower()
             if tx_type not in ("expense", "sale"):
                 tx_type = "expense"
-            category = _normalize_category(item.get("category")) or "other"
-            crop_name = str(item.get("crop_name") or "General").strip() or "General"
+            if profile and pid != "farmer":
+                raw_cat = str(item.get("category") or "other").strip().lower()
+                category = raw_cat
+            else:
+                category = _normalize_category(item.get("category")) or "other"
+            crop_name = str(item.get("crop_name") or default_entity).strip() or default_entity
             description = str(item.get("description") or category.title()).strip()[:140]
             cleaned_items.append(
                 {
@@ -561,16 +682,20 @@ def _pick_number(summary_data: Dict[str, Any], *keys: str) -> Optional[float]:
     return None
 
 
-def format_summary_reply(summary_data: Dict[str, Any]) -> Dict[str, Any]:
+def format_summary_reply(
+    summary_data: Dict[str, Any],
+    profile: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """
-    Convert structured farm financial totals into warm, spoken Telugu & Tenglish summaries.
-    Supports both Member 2's tools.get_financial_summary() schema
-    (total_sales_revenue, total_expenses, estimated_net_result, crop_loss_count)
-    and legacy summary dicts (total_sales, total_expenses, total_losses, net_profit).
-    Always frames net income as an estimate (never guaranteed profit) and keeps
-    crop losses clearly separate from expenses.
+    Convert structured financial totals into warm, spoken Telugu & Tenglish summaries.
+    Works for Farmer, Builder, Shopkeeper, and Custom modes while keeping
+    losses/wastage clearly separate and net profit labeled as an estimate.
     """
     data = summary_data if isinstance(summary_data, dict) else {}
+    income_te = (profile or {}).get("income_label_te") or "అమ్మకాలు"
+    income_en = (profile or {}).get("income_label") or "total sales"
+    loss_te_lbl = (profile or {}).get("loss_label_te") or "పంట నష్టం"
+    loss_en_lbl = (profile or {}).get("loss_label") or "Crop loss"
 
     total_sales = (
         _pick_number(
@@ -591,7 +716,6 @@ def format_summary_reply(summary_data: Dict[str, Any]) -> Dict[str, Any]:
         "estimated_net_income",
     )
     if net_income is None:
-        # Strict rule: crop losses are kept separate from estimated net result
         net_income = total_sales - total_expenses
 
     sales_str = _format_inr(total_sales)
@@ -601,27 +725,27 @@ def format_summary_reply(summary_data: Dict[str, Any]) -> Dict[str, Any]:
 
     if net_income >= 0:
         net_te = f"మీ అంచనా నికర ఆదాయం {net_abs_str} రూపాయలు."
-        net_ten = f"Mee estimate net income ₹{net_abs_str}."
+        net_ten = f"Mee estimate net profit ₹{net_abs_str}."
     else:
         net_te = f"ప్రస్తుతం మీ అంచనా నికర లోటు {net_abs_str} రూపాయలు."
         net_ten = f"Prastutam mee estimate net loss ₹{net_abs_str}."
 
     if crop_loss_count > 0:
-        loss_te = f" నమోదు చేసిన పంట నష్టాలు విడిగా {crop_loss_count} ఉన్నాయి."
-        loss_ten = f" Reported crop losses kept separate: {crop_loss_count}."
+        loss_te = f" నమోదు చేసిన {loss_te_lbl} విడిగా {crop_loss_count} ఉన్నాయి."
+        loss_ten = f" {loss_en_lbl} kept separate: {crop_loss_count}."
     elif total_losses > 0:
-        loss_te = f" పంట నష్టం విడిగా {losses_str} రూపాయలు."
-        loss_ten = f" Crop loss (separate): ₹{losses_str}."
+        loss_te = f" {loss_te_lbl} విడిగా {losses_str} రూపాయలు."
+        loss_ten = f" {loss_en_lbl} (separate): ₹{losses_str}."
     else:
         loss_te = ""
         loss_ten = ""
 
     reply_telugu = (
-        f"మీ మొత్తం అమ్మకాలు {sales_str} రూపాయలు, "
+        f"మీ మొత్తం {income_te} {sales_str} రూపాయలు, "
         f"ఖర్చులు {expenses_str} రూపాయలు.{loss_te} {net_te}"
     )
     reply_tenglish = (
-        f"Mee total sales ₹{sales_str}, "
+        f"Mee {income_en} ₹{sales_str}, "
         f"kharchulu ₹{expenses_str}.{loss_ten} {net_ten}"
     )
 
@@ -631,12 +755,21 @@ def format_summary_reply(summary_data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def generate_smart_insights(summary_data: Dict[str, Any]) -> List[Dict[str, str]]:
+def generate_smart_insights(
+    summary_data: Dict[str, Any],
+    profile: Optional[Dict[str, Any]] = None,
+    stock_items: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, str]]:
     """
-    Generate honest, deterministic financial insights from real ledger numbers.
-    Never promises guaranteed profit and keeps crop losses strictly separate.
+    Generate honest, deterministic financial & low-stock insights from real ledger numbers.
+    Never promises guaranteed profit and keeps losses/wastage strictly separate.
     """
     insights: List[Dict[str, str]] = []
+    p = profile or {}
+    entity_label = p.get("entity_label") or "Crop"
+    income_label = p.get("income_label") or "Sales"
+    loss_label = p.get("loss_label") or "Crop Losses"
+
     total_sales = float(summary_data.get("total_sales") or 0.0)
     total_expenses = float(summary_data.get("total_expenses") or 0.0)
     total_losses = float(summary_data.get("total_losses") or 0.0)
@@ -644,18 +777,30 @@ def generate_smart_insights(summary_data: Dict[str, Any]) -> List[Dict[str, str]
     expense_by_cat = summary_data.get("expense_by_category") or {}
     crop_breakdown = summary_data.get("crop_breakdown") or []
 
+    # Prioritize low-stock alert for Builders / Shopkeepers
+    low_stock = [s for s in (stock_items or []) if s.get("is_low")]
+    if low_stock:
+        first = low_stock[0]
+        insights.append(
+            {
+                "type": "warning",
+                "title": f"Low Stock: {first['item_name']}",
+                "text_en": f"Only {_format_inr(first['remaining'])} {first['unit']} left ({first.get('site_or_group', 'General')}) — consider restocking soon.",
+                "text_te": f"{first['item_name']} కేవలం {_format_inr(first['remaining'])} {first['unit']} మాత్రమే మిగిలింది.",
+            }
+        )
+
     if tx_count == 0:
         insights.append(
             {
                 "type": "info",
                 "title": "Start Voice Logging",
-                "text_en": "Tap the mic or scan a fertilizer bill to see your live estimated farm margin.",
+                "text_en": "Tap the mic, scan a bill, or click Demo to see your live estimated profit & loss.",
                 "text_te": "మైక్ నొక్కి చెప్పండి లేదా బిల్ ఫోటో తీయండి — వెంటనే మీ అంచనా లెక్కలు కనిపిస్తాయి.",
             }
         )
         return insights
 
-    # 1. Top expense category share
     if total_expenses > 0 and expense_by_cat:
         top_cat, top_val = next(iter(expense_by_cat.items()))
         pct = round((float(top_val) / total_expenses) * 100)
@@ -668,7 +813,6 @@ def generate_smart_insights(summary_data: Dict[str, Any]) -> List[Dict[str, str]
             }
         )
 
-    # 2. Cost recovery / estimated margin insight
     if total_sales > 0 and total_expenses > 0:
         recovery_pct = round((total_sales / total_expenses) * 100)
         est_net = total_sales - total_expenses
@@ -677,7 +821,7 @@ def generate_smart_insights(summary_data: Dict[str, Any]) -> List[Dict[str, str]
                 {
                     "type": "positive",
                     "title": f"Est. Cost Coverage: {recovery_pct}%",
-                    "text_en": f"Recorded sales cover expenses with an estimated ₹{_format_inr(est_net)} surplus (estimate only).",
+                    "text_en": f"{income_label} covers costs with an estimated ₹{_format_inr(est_net)} surplus (estimate only).",
                     "text_te": f"ఖర్చులు పోగా ప్రస్తుతం అంచనా ₹{_format_inr(est_net)} మిగిలే అవకాశం ఉంది (అంచనా మాత్రమే).",
                 }
             )
@@ -687,8 +831,8 @@ def generate_smart_insights(summary_data: Dict[str, Any]) -> List[Dict[str, str]
                 {
                     "type": "warning",
                     "title": f"₹{_format_inr(gap)} to Break Even",
-                    "text_en": f"Estimated shortfall of ₹{_format_inr(gap)} based on recorded sales vs expenses.",
-                    "text_te": f"ఖర్చులను చేరడానికి ఇంకా సుమారు ₹{_format_inr(gap)} అమ్మకాలు అవసరం (అంచనా).",
+                    "text_en": f"Estimated shortfall of ₹{_format_inr(gap)} based on recorded {income_label.lower()} vs expenses.",
+                    "text_te": f"ఖర్చులను చేరడానికి ఇంకా సుమారు ₹{_format_inr(gap)} ఆదాయం అవసరం (అంచనా).",
                 }
             )
     elif total_expenses > 0 and total_sales == 0:
@@ -696,32 +840,30 @@ def generate_smart_insights(summary_data: Dict[str, Any]) -> List[Dict[str, str]
             {
                 "type": "info",
                 "title": f"₹{_format_inr(total_expenses)} Invested So Far",
-                "text_en": "Add crop sales once harvested to track your estimated break-even progress.",
-                "text_te": "పంట అమ్మిన తర్వాత ఆ వివరాలు చెబితే మీ అంచనా లాభనష్టం లెక్కిస్తాను.",
+                "text_en": f"Add {income_label.lower()} to track your estimated break-even progress.",
+                "text_te": "ఆదాయం/చెల్లింపులు నమోదు చేస్తే మీ అంచనా లాభనష్టం లెక్కిస్తాను.",
             }
         )
 
-    # 3. Leading crop insight
-    if crop_breakdown:
-        best_crop = max(crop_breakdown, key=lambda c: float(c.get("net_profit", 0)))
-        if float(best_crop.get("sales", 0)) > 0:
+    if crop_breakdown and len(insights) < 4:
+        best = max(crop_breakdown, key=lambda c: float(c.get("net_profit", 0)))
+        if float(best.get("sales", 0)) > 0:
             insights.append(
                 {
                     "type": "crop",
-                    "title": f"Lead Crop: {best_crop['crop']}",
-                    "text_en": f"₹{_format_inr(best_crop['sales'])} sales vs ₹{_format_inr(best_crop['expenses'])} expenses (Est. ₹{_format_inr(best_crop['net_profit'])}).",
-                    "text_te": f"{best_crop['crop']}లో అమ్మకాలు ₹{_format_inr(best_crop['sales'])}, ఖర్చులు ₹{_format_inr(best_crop['expenses'])}.",
+                    "title": f"Top {entity_label}: {best['crop']}",
+                    "text_en": f"₹{_format_inr(best['sales'])} in vs ₹{_format_inr(best['expenses'])} spent (Est. ₹{_format_inr(best['net_profit'])}).",
+                    "text_te": f"{best['crop']}లో ఆదాయం ₹{_format_inr(best['sales'])}, ఖర్చులు ₹{_format_inr(best['expenses'])}.",
                 }
             )
 
-    # 4. Separate crop loss reminder
-    if total_losses > 0:
+    if total_losses > 0 and len(insights) < 4:
         insights.append(
             {
                 "type": "loss",
-                "title": "Crop Losses Kept Separate",
-                "text_en": f"₹{_format_inr(total_losses)} in farmer-reported losses are excluded from the net estimate and ready for insurance records.",
-                "text_te": f"₹{_format_inr(total_losses)} పంట నష్టం విడిగా ఉంచబడింది — నికర అంచనాలో కలపలేదు.",
+                "title": f"{loss_label} Kept Separate",
+                "text_en": f"₹{_format_inr(total_losses)} in reported losses/wastage are excluded from the net estimate.",
+                "text_te": f"₹{_format_inr(total_losses)} నష్టం/వృథా విడిగా ఉంచబడింది — నికర అంచనాలో కలపలేదు.",
             }
         )
 

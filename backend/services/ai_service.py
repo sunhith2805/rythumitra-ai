@@ -31,6 +31,7 @@ _INTENT_MAP = {
     "add_expense": "log_expense",
     "add_crop_sale": "log_sale",
     "add_crop_loss": "log_loss",
+    "stock_update": "stock_update",
     "get_summary": "get_summary",
     "get_expenses": "get_summary",
     "get_sales": "get_summary",
@@ -183,32 +184,40 @@ def _adapt_agent_result(
     text: str,
     language: str,
     summary_context: str = "",
+    profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Map Member 1's ai_agent schema to the schema expected by backend/main.py."""
+    """Map ai_agent schema to the schema expected by backend/main.py for any profession mode."""
     raw_intent = str(agent_result.get("intent") or "general_chat")
     mapped_intent = _INTENT_MAP.get(raw_intent, "advice")
     data = agent_result.get("data") or {}
+    p = profile or {}
+    is_farmer = p.get("id", "farmer") == "farmer"
 
     if mapped_intent == "log_sale":
-        category = "Crop Sale"
+        category = p.get("sale_category") or "Crop Sale"
     elif mapped_intent == "log_loss":
-        reason_lower = str(data.get("reason") or "").lower()
-        if any(w in reason_lower for w in ("pest", "bug", "worm", "disease", "పురుగు")):
-            category = "Pest Loss"
-        elif any(w in reason_lower for w in ("rain", "flood", "storm", "wind", "drought", "వర్షం")):
-            category = "Weather Loss"
+        if not is_farmer:
+            category = p.get("loss_category") or "Material Wastage"
         else:
-            category = "Weather Loss" if not reason_lower else "Crop Loss"
+            reason_lower = str(data.get("reason") or "").lower()
+            if any(w in reason_lower for w in ("pest", "bug", "worm", "disease", "పురుగు")):
+                category = "Pest Loss"
+            elif any(w in reason_lower for w in ("rain", "flood", "storm", "wind", "drought", "వర్షం")):
+                category = "Weather Loss"
+            else:
+                category = "Weather Loss" if not reason_lower else "Crop Loss"
     else:
         raw_cat = str(data.get("category") or "other").lower()
-        category = _CATEGORY_MAP.get(raw_cat, "General")
+        cat_map = p.get("category_map") or _CATEGORY_MAP
+        category = cat_map.get(raw_cat, raw_cat.title() if not is_farmer and raw_cat not in ("", "other") else "General")
 
-    crop = str(data.get("crop_name") or "General").strip() or "General"
+    default_entity = p.get("default_entity") or "General"
+    crop = str(data.get("crop_name") or default_entity).strip() or default_entity
 
     desc_parts = []
     if data.get("description"):
         desc_parts.append(str(data["description"]).strip())
-    if mapped_intent == "log_sale" and data.get("quantity") is not None:
+    if mapped_intent in ("log_sale", "log_expense") and data.get("quantity") is not None:
         unit = f" {data['unit']}" if data.get("unit") else ""
         price = (
             f" @ ₹{data['price_per_unit']:,.0f}"
@@ -217,7 +226,9 @@ def _adapt_agent_result(
         )
         qty_val = data["quantity"]
         qty_fmt = int(qty_val) if isinstance(qty_val, float) and qty_val.is_integer() else qty_val
-        desc_parts.append(f"{qty_fmt}{unit}{price}")
+        qty_label = f"{qty_fmt}{unit}{price}"
+        if qty_label not in " ".join(desc_parts):
+            desc_parts.append(qty_label)
     if mapped_intent == "log_loss":
         if data.get("affected_area"):
             desc_parts.append(f"Area: {data['affected_area']}")
@@ -232,7 +243,7 @@ def _adapt_agent_result(
     if mapped_intent == "get_summary" and format_summary_reply is not None:
         parsed_summary = _parse_summary_context(summary_context)
         if parsed_summary:
-            summary_replies = format_summary_reply(parsed_summary)
+            summary_replies = format_summary_reply(parsed_summary, profile=profile)
             reply_te = summary_replies["reply_telugu"]
             reply_ten = summary_replies["reply_tenglish"]
 
@@ -256,6 +267,7 @@ async def analyze_farmer_message(
     language: str,
     summary_context: str = "",
     conversation_history: Optional[List[Dict[str, str]]] = None,
+    profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if (
@@ -270,8 +282,9 @@ async def analyze_farmer_message(
             understand_farmer_message,
             text,
             conversation_history,
+            profile,
         )
-        return _adapt_agent_result(agent_result, text, language, summary_context)
+        return _adapt_agent_result(agent_result, text, language, summary_context, profile=profile)
     except Exception:
         return _fallback_parse(text, language, summary_context)
 
@@ -281,8 +294,9 @@ async def answer_sowing_question(
     language: str,
     weather_data: Dict[str, Any],
     conversation_history: Optional[List[Dict[str, str]]] = None,
+    profile: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Ask Gemini whether the requested crop is good to sow using live weather data."""
+    """Ask Gemini whether the requested crop or construction task suits live weather."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if api_key in _GEMINI_PLACEHOLDERS or advise_crop_sowing_with_weather is None:
         return None
@@ -292,6 +306,7 @@ async def answer_sowing_question(
         text,
         weather_data,
         conversation_history,
+        profile,
     )
     lang_norm = (language or "tenglish").strip().lower()
     reply_te = str(result.get("reply_telugu") or "").strip()

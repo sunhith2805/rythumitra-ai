@@ -97,7 +97,13 @@ def _geocode_city(city: str) -> Optional[Tuple[float, float, str]]:
     return float(chosen["latitude"]), float(chosen["longitude"]), label
 
 
-def _status_from_score(score: int) -> Tuple[str, str, str]:
+def _status_from_score(score: int, mode: str = "farming") -> Tuple[str, str, str]:
+    if mode == "construction":
+        if score >= 75:
+            return ("best", "Great Day for Site Work", "నిర్మాణ పనులకు అనుకూలమైన రోజు")
+        if score >= 50:
+            return ("caution", "Proceed with Care", "జాగ్రత్తగా సైట్ పనులు చేయండి")
+        return ("avoid", "Delay Concrete / Painting", "స్లాబ్ / పెయింటింగ్ వాయిదా వేయండి")
     if score >= 75:
         return ("best", "Best Day for Farming", "పంట పనులకు అనుకూలమైన రోజు")
     if score >= 50:
@@ -112,11 +118,85 @@ def _evaluate_day(
     rain_prob: float,
     rain_mm: float,
     weather_code: int,
+    mode: str = "farming",
 ) -> Dict[str, Any]:
-    """Compute an honest 0-100 crop-growing suitability score and practical tips."""
+    """Compute an honest 0-100 suitability score for farming or construction site work."""
     score = 92
     alerts: List[Dict[str, str]] = []
     is_storm = weather_code in (82, 95, 96, 99)
+
+    if mode == "construction":
+        if is_storm or rain_mm >= 8 or rain_prob >= 70:
+            score -= 45
+            alerts.append({
+                "level": "avoid",
+                "en": f"High rain risk ({rain_prob:.0f}%) — cover cement bags & postpone slab/painting.",
+                "te": f"వర్షం అవకాశం ఎక్కువ ({rain_prob:.0f}%) — సిమెంట్ బస్తాలను కప్పి ఉంచి, స్లాబ్/పెయింటింగ్ ఆపండి.",
+            })
+        elif rain_mm >= 1 or rain_prob >= 45:
+            score -= 22
+            alerts.append({
+                "level": "caution",
+                "en": f"Possible showers ({rain_prob:.0f}%) — keep plastic sheets ready over fresh masonry.",
+                "te": f"జల్లులు పడే అవకాశం ({rain_prob:.0f}%) — కొత్త గోడలు/సిమెంట్‌పై టార్పాలిన్ సిద్ధంగా ఉంచండి.",
+            })
+        if temp_c >= 38:
+            score -= 22
+            alerts.append({
+                "level": "caution",
+                "en": f"High heat ({temp_c:.0f}°C) — increase concrete curing frequency to avoid cracks.",
+                "te": f"ఎండ ఎక్కువ ({temp_c:.0f}°C) — పగుళ్లు రాకుండా కాంక్రీట్‌కు ఎక్కువసార్లు నీరు పట్టండి.",
+            })
+        if wind_kmh >= 28:
+            score -= 20
+            alerts.append({
+                "level": "avoid",
+                "en": f"Strong wind ({wind_kmh:.0f} km/h) — pause high scaffolding & roof work.",
+                "te": f"గాలి వేగం ఎక్కువ ({wind_kmh:.0f} km/h) — ఎత్తైన స్కాఫోల్డింగ్ పనులు ఆపండి.",
+            })
+        score = max(10, min(98, score))
+        verdict, badge_en, badge_te = _status_from_score(score, mode="construction")
+
+        conc_status = "avoid" if (is_storm or rain_prob >= 60 or rain_mm >= 4) else ("caution" if (rain_prob >= 35 or temp_c >= 37) else "best")
+        brick_status = "avoid" if (is_storm or rain_prob >= 75 or rain_mm >= 8) else ("caution" if rain_prob >= 45 else "best")
+        paint_status = "avoid" if (is_storm or rain_prob >= 45 or humidity >= 85) else ("caution" if (humidity >= 75 or wind_kmh >= 20) else "best")
+        cure_status = "caution" if temp_c >= 36 else ("avoid" if rain_prob >= 70 else "best")
+
+        activities = [
+            {"key": "concrete", "label_en": "Concrete / Slab", "label_te": "స్లాబ్ / కాంక్రీట్", "status": conc_status, "note_en": "Dry & ideal for pouring" if conc_status == "best" else ("Keep tarps / cure extra" if conc_status == "caution" else "Rain may weaken fresh concrete"), "note_te": "స్లాబ్ వేయడానికి అనుకూలం" if conc_status == "best" else ("టార్పాలిన్/క్యూరింగ్ జాగ్రత్త" if conc_status == "caution" else "వర్షం వల్ల కాంక్రీట్ దెబ్బతినవచ్చు")},
+            {"key": "brickwork", "label_en": "Brickwork", "label_te": "ఇటుక పని", "status": brick_status, "note_en": "Good mortar setting weather" if brick_status == "best" else ("Cover fresh wall if showers" if brick_status == "caution" else "Hold outdoor masonry"), "note_te": "ఇటుక కట్టడానికి అనుకూలం" if brick_status == "best" else ("జల్లుల నుండి గోడను రక్షించండి" if brick_status == "caution" else "బయట ఇటుక పని వాయిదా వేయండి")},
+            {"key": "painting", "label_en": "Exterior Paint", "label_te": "పెయింటింగ్", "status": paint_status, "note_en": "Clean drying conditions" if paint_status == "best" else ("Drying may take longer" if paint_status == "caution" else "Too damp/rainy to paint"), "note_te": "పెయింట్ ఆరడానికి అనుకూలం" if paint_status == "best" else ("ఆరడానికి సమయం పట్టవచ్చు" if paint_status == "caution" else "తేమ/వర్షం — పెయింటింగ్ వద్దు")},
+            {"key": "curing", "label_en": "Curing", "label_te": "క్యూరింగ్", "status": cure_status, "note_en": "Standard 2–3x watering" if cure_status == "best" else ("Extra water needed in heat" if cure_status == "caution" else "Rain keeps slab wet naturally"), "note_te": "సాధారణ క్యూరింగ్ సరిపోతుంది" if cure_status == "best" else ("ఎండ వల్ల అదనపు నీరు పెట్టండి" if cure_status == "caution" else "వర్షం పడే అవకాశం ఉంది")},
+        ]
+
+        crop_tips = [
+            {"crop": "Cement Storage", "crop_te": "సిమెంట్ నిల్వ", "status": "avoid" if (humidity >= 85 or rain_prob >= 60) else ("caution" if humidity >= 72 else "best")},
+            {"crop": "Steel Welding", "crop_te": "స్టీల్ పని", "status": "avoid" if is_storm or rain_mm >= 5 else "best"},
+            {"crop": "Plastering", "crop_te": "ప్లాస్టరింగ్", "status": brick_status},
+            {"crop": "Roofing", "crop_te": "రూఫింగ్", "status": "avoid" if wind_kmh >= 25 or is_storm else "best"},
+        ]
+
+        if verdict == "best":
+            summary_en = "Great dry weather for slab pouring, brickwork, plastering, and exterior painting."
+            summary_te = "ఈరోజు స్లాబ్, ఇటుక పని, ప్లాస్టరింగ్ మరియు పెయింటింగ్ పనులకు మంచి వాతావరణం ఉంది."
+        elif verdict == "caution":
+            summary_en = "Manageable site weather — protect cement bags and watch rain, humidity, or heat alerts."
+            summary_te = "సైట్ పనులకు పరవాలేదు — సిమెంట్ నిల్వ, వర్షం లేదా ఎండ సూచనలను గమనించండి."
+        else:
+            summary_en = "Poor site conditions — delay outdoor concrete, painting, and roof work today."
+            summary_te = "ఈరోజు బయటి నిర్మాణ పనులకు అనుకూలంగా లేదు — స్లాబ్/పెయింటింగ్ వాయిదా వేయండి."
+
+        return {
+            "score": score,
+            "verdict": verdict,
+            "badge_en": badge_en,
+            "badge_te": badge_te,
+            "summary_en": summary_en,
+            "summary_te": summary_te,
+            "activities": activities,
+            "crop_tips": crop_tips,
+            "alerts": alerts[:3],
+        }
 
     # Temperature impact
     if temp_c >= 40:
@@ -266,13 +346,15 @@ def fetch_weather_advisory(
     lat: Optional[float] = None,
     lon: Optional[float] = None,
     city: Optional[str] = None,
+    mode: str = "farming",
 ) -> Dict[str, Any]:
     """
-    Fetch live weather + 5-day agricultural forecast from Open-Meteo (free, no API key)
-    and compute crop-growing suitability in English & Telugu.
+    Fetch live weather + 5-day forecast from Open-Meteo (free, no API key)
+    and compute farming or construction suitability in English & Telugu.
     """
     location_name = DEFAULT_LOCATION_NAME
     resolved_lat, resolved_lon = DEFAULT_LAT, DEFAULT_LON
+    eval_mode = "construction" if mode == "construction" else "farming"
 
     if city and city.strip():
         found = _geocode_city(city.strip())
@@ -285,7 +367,7 @@ def fetch_weather_advisory(
         resolved_lon = float(lon)
         location_name = "Your Location"
 
-    cache_key = f"{resolved_lat:.2f},{resolved_lon:.2f},{location_name}"
+    cache_key = f"{eval_mode},{resolved_lat:.2f},{resolved_lon:.2f},{location_name}"
     cached = _get_cache(cache_key)
     if cached is not None:
         return cached
@@ -332,6 +414,7 @@ def fetch_weather_advisory(
         rain_prob=today_rain_prob,
         rain_mm=today_rain_sum,
         weather_code=w_code,
+        mode=eval_mode,
     )
 
     forecast: List[Dict[str, Any]] = []
@@ -353,6 +436,7 @@ def fetch_weather_advisory(
             rain_prob=fc_prob,
             rain_mm=fc_rain,
             weather_code=fc_code,
+            mode=eval_mode,
         )
 
         try:
@@ -380,15 +464,22 @@ def fetch_weather_advisory(
             }
         )
 
-    # Pick one short, actionable tip (spraying/irrigation/alert) to speak aloud
+    # Pick one short, actionable tip to speak aloud
     act_map = {a["key"]: a for a in suitability["activities"]}
     if suitability["alerts"]:
         tip_te = suitability["alerts"][0]["te"]
         tip_en = suitability["alerts"][0]["en"]
-    elif act_map["spraying"]["status"] == "avoid":
+    elif eval_mode == "construction":
+        if act_map.get("concrete", {}).get("status") == "avoid":
+            tip_te = "ఈరోజు స్లాబ్ కాంక్రీట్ పని వాయిదా వేయండి."
+            tip_en = "Postpone concrete slab work today."
+        else:
+            tip_te = "స్లాబ్ మరియు ఇటుక పనులకు అనుకూలం."
+            tip_en = "Good window for concrete and brickwork."
+    elif act_map.get("spraying", {}).get("status") == "avoid":
         tip_te = "ఈరోజు మందుల పిచికారీ వాయిదా వేయండి."
         tip_en = "Avoid spraying today."
-    elif act_map["irrigation"]["status"] == "avoid":
+    elif act_map.get("irrigation", {}).get("status") == "avoid":
         tip_te = "వర్షం అవకాశం ఉన్నందున ఈరోజు నీరు ఆపండి."
         tip_en = "Skip irrigation today due to rain chance."
     else:
