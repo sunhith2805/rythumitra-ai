@@ -1622,7 +1622,7 @@ function applyProfileToUI(profile) {
   document.getElementById("brandName").textContent = profile.brand_name;
   document.getElementById("brandSubtitle").textContent = profile.subtitle_te;
   document.getElementById("printTitle").textContent = `${profile.brand_name} — Financial Passbook (ఖాతా పుస్తకం)`;
-  document.getElementById("exportCsvLink").setAttribute("href", `/api/export/csv?profile=${encodeURIComponent(profile.id)}`);
+  document.getElementById("exportCsvLink").setAttribute("href", `${API_BASE}/api/export/csv?profile=${encodeURIComponent(profile.id)}`);
 
   chatInput.placeholder = profile.placeholder;
   document.getElementById("billModalTitle").textContent = profile.bill_title || "AI Bill Scanner";
