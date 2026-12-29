@@ -3,182 +3,163 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RythuMitra AI — Voice Farm Budget Assistant</title>
-  <link rel="stylesheet" href="/static/styles.css" onerror="this.href='styles.css'" />
+  <title>RythuMitra AI — Smart Farm Financial Assistant</title>
+  <link rel="stylesheet" href="/static/style.css" onerror="this.onerror=null;this.href='style.css'" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <div class="logo-badge">🌾</div>
-      <div>
+    <div class="topbar-inner">
+      <div class="brand">
         <h1>RythuMitra AI</h1>
-        <p class="subtitle">Telugu • Tenglish • English Farm Finance Assistant</p>
+        <p>Your Voice, Your Farm, Your Financial Future</p>
       </div>
-    </div>
-    <div class="header-actions">
-      <select id="langSelect" aria-label="Language Selector">
-        <option value="tenglish">Tenglish</option>
-        <option value="telugu">తెలుగు (Telugu)</option>
-        <option value="english">English</option>
-      </select>
-      <button id="seedBtn" class="btn-outline" title="Load sample records for demo">Load Demo</button>
-      <a href="/api/export/csv" class="btn-outline" download>Export CSV</a>
+      <div class="header-actions">
+        <select id="langSelect" aria-label="Language">
+          <option value="tenglish">Tenglish</option>
+          <option value="telugu">తెలుగు (Telugu)</option>
+          <option value="english">English</option>
+        </select>
+        <button id="seedBtn" class="header-btn" type="button">Load Demo</button>
+        <a id="exportCsvLink" href="http://127.0.0.1:8000/api/export/csv" class="header-btn" download>Export CSV</a>
+      </div>
     </div>
   </header>
 
   <main class="container">
-    <!-- Voice & Chat Assistant Card -->
-    <section class="card voice-card">
-      <div class="voice-header">
-        <h2>Speak or Type Your Farm Entry</h2>
-        <span id="micStatus" class="status-pill">Ready</span>
-      </div>
+    <!-- Voice Assistant Panel -->
+    <section class="voice-panel">
+      <button id="micBtn" class="mic-btn" type="button">
+        Tap &amp; Speak (Telugu / Tenglish)
+      </button>
+      <p id="statusText" class="status">Ready to listen...</p>
 
-      <div class="voice-controls">
-        <button id="micBtn" class="mic-btn" type="button" aria-label="Start Voice Input">
-          <span class="mic-icon">🎙️</span>
-          <span id="micBtnText">Tap to Speak</span>
-        </button>
-
-        <form id="chatForm" class="chat-input-row">
-          <input
-            id="chatInput"
-            type="text"
-            placeholder="e.g., Paddy urea ki 1500 pettanu / Sold cotton for 22000..."
-            required
-          />
-          <button type="submit" class="btn-primary">Send</button>
-        </form>
+      <div class="text-row">
+        <input
+          id="textInput"
+          type="text"
+          placeholder="Or type here: Nenu fertilizers ki 3000 kharchu chesanu..."
+        />
+        <button id="sendBtn" class="send-btn" type="button">Send</button>
       </div>
 
       <div class="quick-chips">
-        <button class="chip" data-text="Paddy urea ki 1500 pettanu">+ Paddy Urea ₹1500</button>
-        <button class="chip" data-text="Paddy ammanu 24000 vachindi">+ Paddy Sale ₹24000</button>
-        <button class="chip" data-text="Varsham valla Chilli ki 3000 nashtam">+ Chilli Loss ₹3000</button>
-        <button class="chip" data-text="Na total profit entha?">? Total Profit</button>
+        <button class="chip" type="button" data-text="Nenu fertilizers ki 3000 kharchu chesanu">+ Fertilizer ₹3,000</button>
+        <button class="chip" type="button" data-text="Paddy ammanu 24000 vachindi">+ Paddy Sale ₹24,000</button>
+        <button class="chip" type="button" data-text="Varsham valla Chilli ki 3000 nashtam">+ Chilli Loss ₹3,000</button>
+        <button class="chip" type="button" data-text="Na total profit entha?">? Total Profit</button>
       </div>
 
-      <div id="assistantReply" class="reply-box hidden">
-        <div class="reply-label">RythuMitra AI</div>
-        <p id="replyText"></p>
+      <div id="replyBox" class="reply-box">
+        <p id="replyTelugu" class="telugu-text">నమస్కారం! మీ వ్యవసాయ ఖర్చులు లేదా అమ్మకాలు చెప్పండి.</p>
+        <p id="replyTenglish" class="tenglish-text">Namaskaram! Tell me your farming expenses, sales, or crop losses.</p>
       </div>
     </section>
 
-    <!-- KPI Summary Cards -->
-    <section class="kpi-grid">
-      <div class="kpi-card sales">
-        <span class="kpi-label">Total Sales (ఆదాయం)</span>
-        <strong id="kpiSales">₹0</strong>
-      </div>
-      <div class="kpi-card expenses">
-        <span class="kpi-label">Total Expenses (ఖర్చు)</span>
-        <strong id="kpiExpenses">₹0</strong>
-      </div>
-      <div class="kpi-card losses">
-        <span class="kpi-label">Crop Losses (నష్టం)</span>
-        <strong id="kpiLosses">₹0</strong>
-      </div>
-      <div class="kpi-card profit">
-        <span class="kpi-label">Net Profit / Loss (నికర లాభం)</span>
-        <strong id="kpiProfit">₹0</strong>
-      </div>
-    </section>
-
-    <!-- Middle Grid: Quick Manual Form + Breakdown -->
-    <section class="two-col">
+    <!-- Live Summary Cards -->
+    <section class="cards">
       <div class="card">
-        <h3>Quick Manual Entry</h3>
-        <form id="manualForm" class="manual-form">
-          <div class="form-row">
-            <label>
-              Type
-              <select id="txType">
-                <option value="expense">Expense</option>
-                <option value="sale">Crop Sale</option>
-                <option value="loss">Crop Loss</option>
-              </select>
-            </label>
-            <label>
-              Amount (₹)
-              <input id="txAmount" type="number" min="1" step="1" placeholder="1500" required />
-            </label>
-          </div>
-          <div class="form-row">
-            <label>
-              Crop
-              <input id="txCrop" type="text" placeholder="Paddy, Cotton, Chilli..." value="Paddy" required />
-            </label>
-            <label>
-              Category
-              <select id="txCategory">
-                <option value="Seeds">Seeds</option>
-                <option value="Fertilizer">Fertilizer</option>
-                <option value="Pesticide">Pesticide</option>
-                <option value="Labor">Labor</option>
-                <option value="Irrigation">Irrigation</option>
-                <option value="Machinery">Machinery</option>
-                <option value="Crop Sale">Crop Sale</option>
-                <option value="Weather Loss">Weather Loss</option>
-                <option value="General">General</option>
-              </select>
-            </label>
-          </div>
-          <label>
-            Notes
-            <input id="txDesc" type="text" placeholder="Optional details..." />
-          </label>
-          <button type="submit" class="btn-primary full-width">Save Record</button>
-        </form>
+        <span class="label">Total Expenses</span>
+        <strong id="totalExpenses">₹0</strong>
+        <small>Seeds, fertilizer, labor &amp; inputs</small>
       </div>
-
       <div class="card">
-        <h3>Expense Breakdown by Category</h3>
-        <div id="categoryBars" class="bars-container">
-          <p class="empty-state">No expenses recorded yet.</p>
-        </div>
-
-        <h3 class="mt-20">Crop-Wise Net Profit</h3>
-        <div id="cropBreakdown" class="crop-list">
-          <p class="empty-state">No crop data yet.</p>
-        </div>
+        <span class="label">Sales Revenue</span>
+        <strong id="totalRevenue">₹0</strong>
+        <small>Crop sales recorded</small>
+      </div>
+      <div class="card highlight">
+        <span class="label">Estimated Net Result</span>
+        <strong id="netResult">₹0</strong>
+        <small id="estimateNote">Estimate only — not guaranteed profit</small>
+      </div>
+      <div class="card warning">
+        <span class="label">Farmer-Reported Crop Losses</span>
+        <strong id="lossCount">0</strong>
+        <small>Tracked separately from expenses</small>
       </div>
     </section>
 
-    <!-- Recent Transactions Table -->
-    <section class="card">
-      <div class="table-header">
-        <h3>Recent Farm Records</h3>
-        <div class="filter-tabs">
-          <button class="filter-btn active" data-filter="">All</button>
-          <button class="filter-btn" data-filter="expense">Expenses</button>
-          <button class="filter-btn" data-filter="sale">Sales</button>
-          <button class="filter-btn" data-filter="loss">Losses</button>
+    <!-- Expense Breakdown Chart -->
+    <section class="chart-panel">
+      <div class="section-heading">
+        <h2>Expense Breakdown</h2>
+        <span id="chartNote" class="muted-note">By category (₹)</span>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="expenseChart"></canvas>
+      </div>
+      <p id="chartEmpty" class="empty-msg">No expenses recorded yet. Speak or type an expense to see the chart.</p>
+    </section>
+
+    <!-- Separate History Tables -->
+    <section class="tables">
+      <div class="table-block">
+        <h2>Expenses</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th>Crop</th>
+                <th>Amount</th>
+                <th>Description</th>
+                <th class="action-col">Action</th>
+              </tr>
+            </thead>
+            <tbody id="expenseRows">
+              <tr><td colspan="5" class="empty-cell">No expenses recorded yet.</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Type</th>
-              <th>Crop</th>
-              <th>Category</th>
-              <th>Description</th>
-              <th class="right">Amount</th>
-              <th class="right">Action</th>
-            </tr>
-          </thead>
-          <tbody id="txTableBody">
-            <tr><td colspan="6" class="empty-state">No records yet. Use the mic or click "Load Demo".</td></tr>
-          </tbody>
-        </table>
+
+      <div class="table-block">
+        <h2>Sales</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Crop</th>
+                <th>Category</th>
+                <th>Amount</th>
+                <th>Description</th>
+                <th class="action-col">Action</th>
+              </tr>
+            </thead>
+            <tbody id="saleRows">
+              <tr><td colspan="5" class="empty-cell">No sales recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="table-block">
+        <h2>Farmer-Reported Crop Losses</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Crop</th>
+                <th>Category / Reason</th>
+                <th>Est. Loss Value</th>
+                <th>Notes</th>
+                <th class="action-col">Action</th>
+              </tr>
+            </thead>
+            <tbody id="lossRows">
+              <tr><td colspan="5" class="empty-cell">No crop losses reported.</td></tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   </main>
 
   <footer class="footer">
-    RythuMitra AI • Voice-First Farm Budget & Financial Assistant
+    RythuMitra AI — Farmer-Friendly Voice Budget &amp; Financial Assistant
   </footer>
 
-  <script src="/static/app.js" onerror="this.src='app.js'"></script>
+  <script src="/static/script.js" onerror="this.onerror=null;this.src='script.js'"></script>
 </body>
 </html>
