@@ -1,6 +1,6 @@
-// Configure API_BASE if deploying frontend separately on Vercel:
-// const API_BASE = "https://your-backend-url.onrender.com";
-const API_BASE = "";
+// Configure API_BASE if deploying frontend separately on Vercel or Capacitor mobile APK:
+// window.RYTHUMITRA_API_BASE is injected automatically inside the Android APK build.
+const API_BASE = (window.RYTHUMITRA_API_BASE || "").replace(/\/$/, "");
 
 // --- State ---
 let currentFilter = "";

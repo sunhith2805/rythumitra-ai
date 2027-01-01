@@ -1,0 +1,12 @@
+{
+	"appId": "com.rythumitra.ai",
+	"appName": "RythuMitra AI",
+	"webDir": "www",
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#0f3f24",
+		"allowMixedContent": false
+	}
+}
